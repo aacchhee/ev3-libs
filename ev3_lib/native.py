@@ -264,7 +264,7 @@ class Facts:
 
 
 class Compiler:
-    def __init__(self, program, kinds, facts=None):
+    def __init__(self, program, kinds, facts=None, capture=None):
         self.program, self.kinds = program, kinds
         self.required = PortRequirements()
         self.known, self.facts = facts, Facts({}, {})
@@ -330,6 +330,11 @@ class Compiler:
         self.threads = [self.stack(s) for s in self.stacks]
         if self.hats:
             self.threads.append(self.watcher())
+        self.sampler = None
+        if capture is not None:
+            from .capture import Sampler
+            self.sampler = Sampler(self, capture)
+            self.threads.append(self.sampler.thread(self, Thread()))
         self.threads.insert(0, self.supervisor())
 
     # Storage and small instruction sequences
@@ -2117,6 +2122,8 @@ class Compiler:
         t = self.t = Thread()
         t.emit(ev.opMove8_8, MAGIC, ev.GVX(0))
         self.prepare()
+        if self.sampler:
+            self.sampler.begin(self)
         for s in self.stacks:
             if s["op"] == "start":
                 t.emit(ev.opMove8_8, 1, self.running[id(s)])
@@ -2124,10 +2131,14 @@ class Compiler:
         workers = [*self.ids.values(), *([len(self.stacks) + 2] if self.hats else [])]
         if self.hats:
             t.emit(ev.opObject_Start, workers[-1])
+        if self.sampler:
+            workers.append(self.sampler.worker)
         stop_all = [i for i in self.ids.values()]
         t.label("watch")
         self.jump(ev.opJr_True, "fault", self.pending)
         self.jump(ev.opJr_True, "finish", self.quit)
+        if self.sampler:
+            self.sampler.deadline(t)
         self.jump(ev.opJr_True, "halt", self.halt)
         if not self.hats:
             for s in self.stacks:
@@ -2152,6 +2163,8 @@ class Compiler:
         for p in "ABCD":
             if motors & bit(p):
                 t.emit(ev.opOutput_Stop, 0, bit(p), self.brake(p))
+        if self.sampler:
+            self.sampler.finish(t)
         t.emit(ev.opMove8_8, min(len(self.numbered), 255), ev.GVX(1))
         t.emit(ev.opMove16_16, len(self.numbered), slot(0x20, STEP))
         t.emit(ev.opMove8_8, Result.DONE, ev.GVX(3))
@@ -2255,12 +2268,13 @@ class NativeLesson:
 
     native = True
 
-    def __init__(self, program):
+    def __init__(self, program, capture=None):
         validate(program)
+        self.capture = capture
         kinds = Kinds(program)
         # The first pass finds shared sensors and lists, so the second can protect just those.
-        facts = Compiler(program, kinds).facts
-        done = Compiler(program, kinds, facts)
+        facts = Compiler(program, kinds, capture=capture).facts
+        done = Compiler(program, kinds, facts, capture)
         self._image = done.image_bytes()
         self.required = done.required
         self._blocks = done.numbered
@@ -2282,6 +2296,8 @@ class NativeLesson:
         if self.motor_mask and allow_motion is not True:
             raise PermissionError("Clear the path and set allow_motion=True to drive")
         ports = tuple(1 << i for i in range(4) if self.motor_mask >> i & 1)
+        if self.capture is not None:
+            self.capture.preflight(brick)
         return run_threads(brick, self._image, ports, len(self._blocks), endless=self.endless)
 
 

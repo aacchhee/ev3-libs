@@ -36,7 +36,7 @@ sensor calibration remain unverified.
 
 ## 2. Choose what to read
 
-The [full reading table](https://github.com/aacchhee/ev3_models/blob/main/examples/README.md#start-with-an-observation)
+The [full reading table](https://github.com/aacchhee/ev3-models/blob/main/examples/README.md#start-with-an-observation)
 includes raw RGB, color ID, gyro, EV3 ultrasonic, infrared and brick
 buttons. Try `python -m examples instruments --csv instruments.csv`
 for a simulated gyro and two color sensors.

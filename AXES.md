@@ -2,7 +2,7 @@
 
 **Offline review draft.** These are short programming examples with invented
 travel and direction settings. Keep the brick disconnected. Check the
-[bench plan](https://github.com/aacchhee/ev3_models/blob/main/BENCH_PLAN.md) before future hardware sessions.
+[bench plan](https://github.com/aacchhee/ev3-models/blob/main/BENCH_PLAN.md) before future hardware sessions.
 
 ```python
 from robot import brick_lesson
@@ -50,9 +50,9 @@ def switch(robot):
   Each output has separate type and encoder checks. Different motor sizes
   are allowed here. Use `drive` for synchronized steering on matched motors.
   A pair counts as one timed maneuver in the preview.
-- The [profile map](https://github.com/aacchhee/ev3_models/blob/main/ROBOT_API.md) applies to all four commands. Availability
+- The [profile map](https://github.com/aacchhee/ev3-models/blob/main/ROBOT_API.md) applies to all four commands. Availability
   describes the declared ports. It cannot verify that a particular pair of
   mechanisms can move together or that a switch is a suitable home reference.
 
-See [offline motor tests](https://github.com/aacchhee/ev3_models/blob/main/tests/test_axes.py) for missing devices, bounce,
+See [offline motor tests](https://github.com/aacchhee/ev3-models/blob/main/tests/test_axes.py) for missing devices, bounce,
 early contact, lost cables, mixed types, missed targets and zero travel.

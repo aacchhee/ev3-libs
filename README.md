@@ -12,7 +12,7 @@ transfer. It is installed automatically. See its [copyright and GPL-3.0-or-later
 notice](ev3-dc-notice.txt).
 
 ```sh
-python -m pip install "ev3-lib @ git+https://github.com/aacchhee/ev3_lib.git@v1.0.1"
+python -m pip install "ev3-lib @ git+https://github.com/aacchhee/ev3-libs.git@v1.1.0"
 ```
 
 Python 3.10 or newer is required. The library installs its pinned hardware driver.
@@ -39,7 +39,7 @@ From a source checkout, `python lesson.py` saves the chime and
 `python -m inspect_brick` to view connected devices. In the checkout,
 `python -m upload` and `python -m run_demo` transfer and run reference programs. See [bench procedures](BENCH.md) for hardware checks.
 
-[EV3 Models](https://github.com/aacchhee/ev3_models) contains the model-specific
+[EV3 Models](https://github.com/aacchhee/ev3-models) contains the model-specific
 programs and building guides. [Brick Studio](https://aacchhee.github.io/brickstudio/)
 provides the editor and guide reader.
 
@@ -91,3 +91,7 @@ all eight device types without changing modes or moving a motor. Check
 `required.mismatch(snapshot)` before starting. A match returns None.
 Treat missing or malformed replies as a failed check. Keep the EV3's own
 run-time checks because a cable can move after a successful scan.
+
+## Live measurements
+
+[Record on the brick and retrieve CSV](CAPTURE.md) with a separate sampler, typed buffers and read-only Bluetooth retrieval. Hardware validation is pending.

@@ -41,6 +41,8 @@ class Result(IntEnum):
     SPEED = 19
     ITEM = 20
     FULL = 21
+    NO_SPACE = 22
+    RECORD_EXISTS = 23
 
     def valid_port(self, port: int) -> bool:
         """Device faults name a port. All other results carry zero."""
@@ -67,6 +69,8 @@ class Result(IntEnum):
             Result.SPEED: "Speed is zero",
             Result.ITEM: "No such list item",
             Result.FULL: "List is full",
+            Result.NO_SPACE: "Low storage",
+            Result.RECORD_EXISTS: "Run already saved",
             Result.MATH: "Arithmetic error",
             Result.PARAMETERS: "Invalid drive",
             Result.WRONG_SENSOR: f"Check sensor on {port}",

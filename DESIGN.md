@@ -216,7 +216,7 @@ or recovery after power loss. Simulations use an in-memory file dictionary.
 
 ## Devices used in the example catalog
 
-The [catalog](https://github.com/aacchhee/ev3_models/blob/main/examples/README.md) pins the upstream sources, input
+The [catalog](https://github.com/aacchhee/ev3-models/blob/main/examples/README.md) pins the upstream sources, input
 assumptions and the behavior of each adaptation. The catalog CLI invokes
 the compiler and the trace. The PC experiments have no connection code.
 

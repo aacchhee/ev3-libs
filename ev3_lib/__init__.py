@@ -21,7 +21,10 @@ class Lesson:
             raise ValueError("Choose 0.001 to 60 seconds of simulation")
         return Machine(self.program, Simulator(inputs), seed).run(seconds)
 
-    def robot(self):
+    def robot(self, *, capture=None):
+        if capture is not None:
+            from .native import NativeLesson
+            return NativeLesson(self.program, capture)
         from .compiler import build
         return build(self.program)
 

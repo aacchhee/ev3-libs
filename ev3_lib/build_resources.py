@@ -10,7 +10,7 @@ RUNTIME_MODULES = (
 )
 RUNTIME_PACKAGE = (
     "__init__", "compiler", "language", "operations", "reader", "native", "machine",
-    "loops", "wording", "transport",
+    "loops", "wording", "transport", "capture",
 )
 DRIVER = "ev3_dc==0.9.10.2"
 
