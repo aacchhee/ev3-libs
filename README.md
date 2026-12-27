@@ -5,7 +5,7 @@ firmware. Simulate a lesson offline, save it to start from the brick menu,
 or use the same program bytes over a verified connection.
 
 ```sh
-python -m pip install "ev3-lib @ git+https://github.com/aacchhee/ev3_lib.git@v1.0.0"
+python -m pip install "ev3-lib @ git+https://github.com/aacchhee/ev3_lib.git@v1.0.1"
 ```
 
 Python 3.10 or newer is required. The library installs its pinned hardware driver.

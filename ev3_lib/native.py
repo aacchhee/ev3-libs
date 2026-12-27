@@ -300,7 +300,17 @@ class Compiler:
                  if OPERATIONS[b["op"]]["args"].get("name") == "@scores" and b["op"] not in ("variable", "set", "change")}
         self.lists = {n: (kinds.lists.get(n) or "n", self.share(2), self.share(4)) for n in sorted(names)}
         # Without these blocks a setting has one value, so the code can be direct.
-        self.pairs = ["BC"]
+        # A single stack can set its wheels before any action. In that case
+        # the default pair is unreachable, including in a later drive loop.
+        first_pair = "BC"
+        if len(self.stacks) == 1 and self.stacks[0]["op"] == "start":
+            for setting in self.stacks[0]["body"]:
+                if setting["op"] == "wheels":
+                    first_pair = "".join(setting["args"])
+                    break
+                if setting["op"] != "set" or isinstance(setting["args"][1], dict):
+                    break
+        self.pairs = [first_pair]
         for b in every(program):
             if b["op"] == "wheels" and "".join(b["args"]) not in self.pairs:
                 self.pairs.append("".join(b["args"]))
@@ -944,10 +954,26 @@ class Compiler:
 
     # Sensors
 
+    def input_port(self, value, env, what):
+        """Check known sockets on the host. Every dispatched read still checks on the EV3."""
+        port = self.integer(value, env, 1, 4, "choose a sensor port from 1 to 4")
+        known = port
+        if isinstance(port, bytes):
+            # The four alternatives in the bytecode are mutually exclusive.
+            # Local parameters may shadow a global of the same name.
+            known = None
+            if isinstance(value, dict) and value["op"] == "variable" and value["args"][0] not in env.values:
+                known = self.constants.get(value["args"][0])
+        if what is not None and known is not None:
+            if known != int(known):
+                raise Unsupported("Use a whole number")
+            self.required.sensor(int(known) - 1, SENSORS[what])
+        return port
+
     def sensor(self, what, args, env):
         """One valid reading in the block's unit."""
         t, out = self.t, self.number_slot()
-        port = self.integer(args[0], env, 1, 4, "choose a sensor port from 1 to 4")
+        port = self.input_port(args[0], env, what)
         if not isinstance(port, bytes):
             self.reading(what, port - 1, out, args, env)
         else:
@@ -1009,7 +1035,6 @@ class Compiler:
         t = self.t
         self.facts.modes.setdefault((port, what), set()).add(id(t))
         sensor = SENSORS[what]
-        self.required.sensor(port, sensor)
         if self.known and what in ("angle", "gyro_rate") and all(
                 (port, x) in self.known.modes for x in ("angle", "gyro_rate")):
             sensor = GYRO_BOTH
@@ -1797,7 +1822,8 @@ class Compiler:
 
     def adjust(self, op, a, env):
         t = self.t
-        port = self.integer(a[0], env, 1, 4, "choose a sensor port from 1 to 4")
+        what = "angle" if op == "reset_angle" else None if a[1] == "reset" else "reflection"
+        port = self.input_port(a[0], env, what)
         done = self.label()
         for p in range(4) if isinstance(port, bytes) else [port - 1]:
             after = self.label()
