@@ -1,8 +1,15 @@
 # EV3 Python library
 
+[**GPL-3.0-or-later**](NOTICE) · [Full licence text](LICENSE)
+
 Compile Python lessons to `.rbf` programs for stock LEGO MINDSTORMS EV3
 firmware. Simulate a lesson offline, save it to start from the brick menu,
 or use the same program bytes over a verified connection.
+
+The library uses [ev3_dc 0.9.10.2](https://github.com/ChristophGaukel/ev3-python3)
+by **Christoph Gaukel** for EV3 command encoding, communication and file
+transfer. It is installed automatically. See its [copyright and GPL-3.0-or-later
+notice](ev3-dc-notice.txt).
 
 ```sh
 python -m pip install "ev3-lib @ git+https://github.com/aacchhee/ev3_lib.git@v1.0.1"
@@ -72,9 +79,7 @@ python -m unittest discover -s tests
 python -O -m unittest discover -s tests
 ```
 
-Original code is licensed under [GPL-3.0-or-later](LICENSE). The runtime
-uses [ev3_dc](https://github.com/ChristophGaukel/ev3-python3) by Christoph
-Gaukel under GPL-3.0-or-later. The reference fixtures have the assembly
+The reference fixtures have the assembly
 source in [tests/reference](tests/reference).
 
 ## Checking classroom hardware

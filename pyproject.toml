@@ -9,7 +9,7 @@ description = "Compile, run and simulate Python lessons for LEGO Mindstorms EV3"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "GPL-3.0-or-later"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE", "ev3-dc-notice.txt"]
 dependencies = ["ev3_dc==0.9.10.2"]
 
 [tool.setuptools]
