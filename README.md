@@ -1,0 +1,78 @@
+# EV3 Python library
+
+Compile Python lessons to `.rbf` programs for stock LEGO MINDSTORMS EV3
+firmware. Simulate a lesson offline, save it to start from the brick menu,
+or use the same program bytes over a verified connection.
+
+```sh
+python -m pip install "ev3-lib @ git+https://github.com/aacchhee/ev3_lib.git@v1.0.0"
+```
+
+Python 3.10 or newer is required. The library installs its pinned hardware driver.
+
+```python
+from ev3_lib import Lesson
+
+lesson = Lesson.from_python("""
+for _ in range(3):
+    robot.beep(523, 0.15)
+    robot.wait(0.1)
+""")
+print(lesson.simulate())
+lesson.save("Lesson.rbf")
+```
+
+`Lesson.from_python` parses the supported Python subset without executing
+the source. Use `from robot import Robot, brick_lesson` for the lower-level
+robot API and checked methods. See [the compiler design](DESIGN.md),
+[the motor API](AXES.md) and [sensor commands](SENSORS.md).
+
+From a source checkout, `python lesson.py` saves the chime and
+`python rehearse.py` traces the sample lessons without hardware. Run
+`python -m inspect_brick` to view connected devices. In the checkout,
+`python -m upload` and `python -m run_demo` transfer and run reference programs. See [bench procedures](BENCH.md) for hardware checks.
+
+[EV3 Models](https://github.com/aacchhee/ev3_models) contains the model-specific
+programs and building guides. [Brick Studio](https://aacchhee.github.io/brickstudio/)
+provides the editor and guide reader.
+
+## Transfer from Windows
+
+On the computer beside the EV3, create a virtual environment and install
+the library from the checkout.
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .
+```
+
+Pair the EV3 in Windows. Disable iPhone/iPad mode on the brick and close
+EV3 Classroom to release its connection. Find the 12 hexadecimal digits
+under **Settings → Brick Info → ID** on the EV3.
+
+```powershell
+$id = Read-Host "EV3 brick ID"
+.\.venv\Scripts\python.exe -m inspect_brick $id
+.\.venv\Scripts\python.exe -m lesson --upload $id
+```
+
+The upload command writes and verifies `PyRBF/Lesson.rbf`. Start it from
+**File Navigation → PyRBF → Lesson** on the brick. Use another filename
+for any lesson you want to keep.
+
+## Development
+
+```sh
+python -m pip install .
+python build.py
+python lesson.py
+python rehearse.py
+git diff --exit-code -- programs/
+python -m unittest discover -s tests
+python -O -m unittest discover -s tests
+```
+
+Original code is licensed under [GPL-3.0-or-later](LICENSE). The runtime
+uses [ev3_dc](https://github.com/ChristophGaukel/ev3-python3) by Christoph
+Gaukel under GPL-3.0-or-later. The reference fixtures have the assembly
+source in [tests/reference](tests/reference).
