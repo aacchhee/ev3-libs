@@ -126,7 +126,7 @@ Rejected syntax and invalid arguments include the source line where available.
   selects the shorter bound. Every supported VM drive waits for completion
   or issues a stop before continuing. A later wait can have its own limit.
 - Brick Studio does not use this recorder for loops with a condition. Its own
-  [compiler](ev3_lib/native.py) gives them no bound, so they end only when the
+  [compiler](ev3libs/native.py) gives them no bound, so they end only when the
   condition does or someone presses Back.
 - The step preview warns when an input-reading path can return to a loop
   test without spending time. A positive wait, blocking tone or fixed move

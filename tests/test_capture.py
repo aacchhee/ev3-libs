@@ -5,9 +5,9 @@ from unittest import TestCase
 
 import ev3_dc as ev
 
-from ev3_lib import Lesson
-from ev3_lib.capture import Capture, download_csv, runs
-from ev3_lib.testing import IDLE, fake_brick
+from ev3libs import Lesson
+from ev3libs.capture import Capture, download_csv, runs
+from ev3libs.testing import IDLE, fake_brick
 from rbf import IMAGE, THREAD
 
 

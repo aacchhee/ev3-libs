@@ -1,6 +1,6 @@
 """Requirements describe emitted checks and do not alter the program image."""
 from unittest import TestCase
-from ev3_lib import Lesson
+from ev3libs import Lesson
 
 
 class PhysicalPorts(TestCase):

@@ -7,9 +7,9 @@ from unittest.mock import patch
 from logic import Block
 from outcomes import Result
 from robot import Robot, brick_lesson, brick_method
-from ev3_lib import Lesson, from_python
-from ev3_lib.testing import simulate
-from ev3_lib.testing import fake_brick, run_both
+from ev3libs import Lesson, from_python
+from ev3libs.testing import simulate
+from ev3libs.testing import fake_brick, run_both
 
 
 def wait_for_press(r):

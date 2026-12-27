@@ -15,4 +15,4 @@ their own licences and attribution requirements.
 EV3 communication and byte encoding use Christoph Gaukel's ev3_dc 0.9.10.2.
 Its copyright and licence notice are in ev3-dc-notice.txt. The web build
 includes a reduced Python package with a smaller public interface and no
-USB loading. See ev3_lib.build_resources for the transformation.
+USB loading. See ev3libs.build_resources for the transformation.

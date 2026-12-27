@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 import ev3_dc as ev
 
-from ev3_lib.testing import ACTIVE, IDLE, PATH, QUIET, RUNNING, STOPPED, fake_brick, run_both
+from ev3libs.testing import ACTIVE, IDLE, PATH, QUIET, RUNNING, STOPPED, fake_brick, run_both
 from lesson import lesson, main
 from robot import Robot
 from runner import start_once

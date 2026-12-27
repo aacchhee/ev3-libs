@@ -12,13 +12,13 @@ transfer. It is installed automatically. See its [copyright and GPL-3.0-or-later
 notice](ev3-dc-notice.txt).
 
 ```sh
-python -m pip install "ev3-lib @ git+https://github.com/aacchhee/ev3-libs.git@v1.1.0"
+python -m pip install "ev3-libs @ git+https://github.com/aacchhee/ev3-libs.git@v1.1.1"
 ```
 
 Python 3.10 or newer is required. The library installs its pinned hardware driver.
 
 ```python
-from ev3_lib import Lesson
+from ev3libs import Lesson
 
 lesson = Lesson.from_python("""
 for _ in range(3):
@@ -86,7 +86,7 @@ source in [tests/reference](tests/reference).
 
 `image, required = lesson.robot().compile_with_ports()` builds a lesson
 offline and collects the sockets checked by its instructions. With a
-connected brick, call `read_ports(brick)` from `ev3_lib.transport` to read
+connected brick, call `read_ports(brick)` from `ev3libs.transport` to read
 all eight device types without changing modes or moving a motor. Check
 `required.mismatch(snapshot)` before starting. A match returns None.
 Treat missing or malformed replies as a failed check. Keep the EV3's own

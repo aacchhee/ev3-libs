@@ -13,7 +13,7 @@ import ev3_dc as ev
 from lesson import buttons, main
 from robot import Robot, brick_lesson
 from vm_trace import trace
-from ev3_lib.testing import fake_brick, run_both
+from ev3libs.testing import fake_brick, run_both
 
 
 def tones(events):

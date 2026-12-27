@@ -12,9 +12,9 @@ The code below starts no motor. Supply an open EV3 filesystem connection as
 `brick`. A fresh Capture creates a new filename for each run.
 
 ```python
-from ev3_lib import Lesson
-from ev3_lib.capture import Capture, runs, download_csv
-from ev3_lib.transport import read_ports
+from ev3libs import Lesson
+from ev3libs.capture import Capture, runs, download_csv
+from ev3libs.transport import read_ports
 
 light_port, wheel = "3", "B"
 plan = Capture({light_port: "reflection", wheel: "both"}, period_ms=50, seconds=60)

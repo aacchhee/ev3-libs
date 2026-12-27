@@ -8,7 +8,7 @@ from lesson import line
 from readings import decode
 from recording import LOG_PATH
 from robot import brick_lesson
-from ev3_lib.testing import fake_brick, run_both
+from ev3libs.testing import fake_brick, run_both
 from vm_trace import trace
 
 

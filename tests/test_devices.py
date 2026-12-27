@@ -11,7 +11,7 @@ from readings import decode
 from recording import LOG_PATH
 from robot import Robot, brick_lesson
 from runner import wait_idle
-from ev3_lib.testing import simulate
+from ev3libs.testing import simulate
 from vm_trace import trace
 
 

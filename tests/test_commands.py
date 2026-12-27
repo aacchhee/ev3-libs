@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from example_vehicle import Rover, square
 from robot import Robot, brick_lesson, command
-from ev3_lib.testing import fake_brick, run_both
+from ev3libs.testing import fake_brick, run_both
 from vm_trace import trace
 
 

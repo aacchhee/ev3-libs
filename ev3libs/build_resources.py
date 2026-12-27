@@ -16,15 +16,15 @@ DRIVER = "ev3_dc==0.9.10.2"
 
 
 def stage_runtime(folder, expected_version):
-    package = distribution("ev3-lib")
+    package = distribution("ev3-libs")
     if package.version != expected_version:
-        raise ValueError(f"Expected ev3-lib {expected_version}, found {package.version}")
-    nested = folder / "ev3_lib"
+        raise ValueError(f"Expected ev3-libs {expected_version}, found {package.version}")
+    nested = folder / "ev3libs"
     nested.mkdir(parents=True, exist_ok=True)
     for base, modules in ((folder, RUNTIME_MODULES), (nested, RUNTIME_PACKAGE)):
         for name in modules:
             target = base / f"{name}.py"
-            source = package.locate_file(f"ev3_lib/{target.name}" if base == nested else target.name)
+            source = package.locate_file(f"ev3libs/{target.name}" if base == nested else target.name)
             copyfile(source, target)
     (folder.parent / "runtime-requirements.txt").write_text(DRIVER + "\n", encoding="utf-8")
 

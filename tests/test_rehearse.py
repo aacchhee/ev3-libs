@@ -9,7 +9,7 @@ from unittest.mock import patch
 import lesson
 import rehearse
 from outcomes import Result
-from ev3_lib.testing import IDLE, RUNNING, STOPPED, PATH, fake_brick
+from ev3libs.testing import IDLE, RUNNING, STOPPED, PATH, fake_brick
 from vm_trace import trace
 
 

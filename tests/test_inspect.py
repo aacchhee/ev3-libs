@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import ev3_dc as ev
 
-from ev3_lib.testing import INPUTS, INPUT_READS, MOTORS, MOTOR_READS, brick, sensor
+from ev3libs.testing import INPUTS, INPUT_READS, MOTORS, MOTOR_READS, brick, sensor
 from inspect_brick import main, snapshot
 
 

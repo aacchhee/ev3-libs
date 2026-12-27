@@ -13,7 +13,7 @@ from lesson import readings
 from readings import decode, fetch, main
 from recording import LOG_PATH
 from robot import brick_lesson
-from ev3_lib.testing import fake_brick, IDLE, RUNNING
+from ev3libs.testing import fake_brick, IDLE, RUNNING
 from vm_trace import trace
 
 
