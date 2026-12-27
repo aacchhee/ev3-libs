@@ -78,3 +78,14 @@ def send_tone(brick, volume, frequency, milliseconds):
     command = Program()
     command.emit(ev.opSound, ev.TONE, volume, frequency, milliseconds)
     _send(brick, command, 0)
+
+
+def read_ports(brick):
+    """Read the eight type IDs in one direct command, without changing modes."""
+    from rbf import Program
+    from runner import _send
+
+    command = Program()
+    for i, address in enumerate((16, 17, 18, 19, 0, 1, 2, 3)):
+        command.emit(ev.opInput_Device, ev.GET_TYPEMODE, 0, address, ev.GVX(2*i), ev.GVX(2*i+1))
+    return dict(zip("ABCD1234", _send(brick, command, 16)[::2]))

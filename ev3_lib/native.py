@@ -20,7 +20,7 @@ import ev3_dc as ev
 from outcomes import FAULT_MS, MAGIC, SUCCESS_MS, Result
 from panel import COLORS as LIGHTS
 from rbf import IMAGE, THREAD, VERSION, Program
-from sensors import BEACON, GROUPS, SOURCES, TOUCH
+from sensors import PortRequirements, BEACON, GROUPS, SOURCES, TOUCH
 
 from .operations import OPERATIONS
 from .language import parameters, validate
@@ -266,6 +266,7 @@ class Facts:
 class Compiler:
     def __init__(self, program, kinds, facts=None):
         self.program, self.kinds = program, kinds
+        self.required = PortRequirements()
         self.known, self.facts = facts, Facts({}, {})
         self.pace = pace(program)
         self.ops = {b["op"] for b in every(program)}
@@ -1008,6 +1009,7 @@ class Compiler:
         t = self.t
         self.facts.modes.setdefault((port, what), set()).add(id(t))
         sensor = SENSORS[what]
+        self.required.sensor(port, sensor)
         if self.known and what in ("angle", "gyro_rate") and all(
                 (port, x) in self.known.modes for x in ("angle", "gyro_rate")):
             sensor = GYRO_BOTH
@@ -1061,6 +1063,7 @@ class Compiler:
 
     def motor_types(self, ports, same=False):
         """Stop with a fault instead of driving a port without a motor."""
+        self.required.motors(ports, same)
         t = self.t
         with self.scratch():
             kind, mode, first = t.take(1), t.take(1), t.take(1)
@@ -2233,9 +2236,13 @@ class NativeLesson:
         facts = Compiler(program, kinds).facts
         done = Compiler(program, kinds, facts)
         self._image = done.image_bytes()
+        self.required = done.required
         self._blocks = done.numbered
         self.motor_mask = facts.motors
         self.endless = bool(done.hats or done.ops & {"forever", "wait_until", *TESTS})
+
+    def compile_with_ports(self):
+        return self._image, self.required
 
     def compile(self):
         return self._image

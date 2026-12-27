@@ -76,3 +76,13 @@ Original code is licensed under [GPL-3.0-or-later](LICENSE). The runtime
 uses [ev3_dc](https://github.com/ChristophGaukel/ev3-python3) by Christoph
 Gaukel under GPL-3.0-or-later. The reference fixtures have the assembly
 source in [tests/reference](tests/reference).
+
+## Checking classroom hardware
+
+`image, required = lesson.robot().compile_with_ports()` builds a lesson
+offline and collects the sockets checked by its instructions. With a
+connected brick, call `read_ports(brick)` from `ev3_lib.transport` to read
+all eight device types without changing modes or moving a motor. Check
+`required.mismatch(snapshot)` before starting. A match returns None.
+Treat missing or malformed replies as a failed check. Keep the EV3's own
+run-time checks because a cable can move after a successful scan.

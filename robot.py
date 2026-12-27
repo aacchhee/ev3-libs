@@ -18,7 +18,7 @@ from rbf import Program
 from recording import MAX_ROWS, Recording
 from runner import run_lesson
 from runtime import COMPARE32, Values
-from sensors import BEACON, REFLECTION, SOURCES, TOUCH, Sensor
+from sensors import PortRequirements, BEACON, REFLECTION, SOURCES, TOUCH, Sensor
 
 
 MAX_STEPS = 100
@@ -401,6 +401,11 @@ class Robot(PanelCommands):
         """Build one standalone program offline."""
         return _compile(tuple(self._actions))
 
+    def compile_with_ports(self):
+        """Compile and report the hardware checks emitted for this program."""
+        ports = PortRequirements()
+        return _compile(tuple(self._actions), ports), ports
+
     def save(self, path: str | Path) -> None:
         """Write the standalone program to a local file."""
         Path(path).write_bytes(self.compile())
@@ -633,11 +638,13 @@ def _describe(action: _Action) -> str:
     return f"Wait {duration}"
 
 
-def _compile(actions: tuple[_Action, ...]) -> bytes:
+def _compile(actions: tuple[_Action, ...], ports=None) -> bytes:
     if not actions:
         raise ValueError("add at least one action")
     _budget(actions)
     program = _Lesson(actions)
+    if ports is not None:
+        program.required = ports
     for step, action in enumerate(actions, 1):
         program.emit_step(step, action)
     return program.finish()
@@ -663,6 +670,7 @@ class _Lesson:
     """One thread with shared scratch space and one exit per distinct fault."""
 
     def __init__(self, actions: tuple[_Action, ...]):
+        self.required = PortRequirements()
         p = self.p = Program()
         self.faults: dict[tuple[Result, int, int | None], str] = {}
         self.loops = []
@@ -841,6 +849,7 @@ class _Lesson:
         return result
 
     def encoder(self, port, *, zero=False):
+        self.required.motors('ABCD'[port.bit_length()-1])
         p = self.p
         device, mode, count = p.local(), p.local(), p.local(4)
         missing = self.fault(Result.NO_MOTOR, port.bit_length())
@@ -917,6 +926,8 @@ class _Lesson:
         else:
             speed, wire_turn, turn = action.speed, action.wire_turn, action.turn
             amount = action.degrees if action.measured else action.ms
+        self.required.motors(['ABCD'[p.bit_length()-1] for p in action.ports],
+                             same=action.second_speed is None)
         for index, port in enumerate(action.ports):
             missing = self.fault(Result.NO_MOTOR, port.bit_length())
             p.emit(ev.opInput_Device, ev.GET_TYPEMODE, 0, ev.port_motor_input(port),
@@ -1050,6 +1061,7 @@ class _Lesson:
         p.label(done)
 
     def read_sensor(self, sensor: Sensor, port: int, sample: str, again: str):
+        self.required.sensor(port, sensor)
         p = self.p
         p.emit(ev.opInput_Device, ev.GET_TYPEMODE, 0, port, self.device, self.mode)
         for kind in sensor.type_ids[:-1]:

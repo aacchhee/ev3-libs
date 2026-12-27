@@ -46,3 +46,31 @@ GROUPS = {
     "rgb": (_raw(ev.EV3_COLOR, 4, "raw", 1023, count=3), 3),
     "remote_channels": (_raw(ev.EV3_IR, 2, "button code", 11, count=4), 4),
 }
+
+
+class PortRequirements:
+    """Collect physical sockets at the same sites that emit the EV3 device checks."""
+
+    def __init__(self):
+        self.devices = {}
+        self.pairs = set()
+
+    def motors(self, ports, same=False):
+        for port in ports:
+            self.devices[port] = (ev.EV3_LARGE_MOTOR, ev.EV3_MEDIUM_MOTOR)
+        if same and len(ports) == 2:
+            self.pairs.add(tuple(ports))
+
+    def sensor(self, index, sensor):
+        port = str(index + 1)
+        previous = self.devices.get(port, sensor.type_ids)
+        self.devices[port] = tuple(k for k in previous if k in sensor.type_ids)
+
+    def mismatch(self, actual):
+        for port, allowed in self.devices.items():
+            if actual[port] not in allowed:
+                return dict(port=port, allowed=allowed, found=actual[port])
+        for a, b in sorted(self.pairs):
+            if actual[a] != actual[b]:
+                return dict(port=b, allowed=(actual[a],), found=actual[b])
+        return None
