@@ -6,6 +6,8 @@ Compile Python lessons to `.rbf` programs for stock LEGO MINDSTORMS EV3
 firmware. Simulate a lesson offline, save it to start from the brick menu,
 or use the same program bytes over a verified connection.
 
+The compiler and library are made by **Andrey Chesnokov**.
+
 The library uses [ev3_dc 0.9.10.2](https://github.com/ChristophGaukel/ev3-python3)
 by **Christoph Gaukel** for EV3 command encoding, communication and file
 transfer. It is installed automatically. See its [copyright and GPL-3.0-or-later
