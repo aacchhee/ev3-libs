@@ -1224,21 +1224,21 @@ class Compiler:
         self.goto(moving)
         t.label(done)
 
-    def each_pair(self, action):
+    def each_pair(self, action, chosen=None):
         """Emit code for every wheel pair the lesson names, and pick one on the brick."""
         if len(self.pairs) == 1:
             return action(self.pairs[0])
         done = self.label()
         for i, pair in enumerate(self.pairs):
             after = self.label()
-            self.jump(ev.opJr_Neq8, after, self.pair, i)
+            self.jump(ev.opJr_Neq8, after, chosen or self.pair, i)
             with self.scratch():
                 action(pair)
             self.goto(done)
             self.t.label(after)
         self.t.label(done)
 
-    def drive(self, op, a, env):
+    def drive(self, op, a, env, chosen=None):
         t = self.t
         travel = None
         if op in ("tank", "start_tank"):
@@ -1261,7 +1261,7 @@ class Compiler:
             left, right = self.steered(turn, speed)
         amount = self.travel(*travel, env) if travel else 0
         measured = travel and travel[1] != "seconds"
-        self.each_pair(lambda pair: self.synchronized(pair, left, right, amount, travel, measured))
+        self.each_pair(lambda pair: self.synchronized(pair, left, right, amount, travel, measured), chosen)
         if travel and not measured:
             t.pause(amount)
 
@@ -2054,7 +2054,8 @@ class Compiler:
         """Move until the condition is true. The motors never start if it already is.
 
         A new command restarts the firmware's wheel synchronisation, so one is only
-        sent when the speed or the steering has changed.
+        sent when the whole speed or turn ratio in it has changed. The wheels that
+        started are also the ones that stop, whatever another stack chooses meanwhile.
         """
         t = self.t
         if op == "drive_until":
@@ -2065,6 +2066,17 @@ class Compiler:
         limits = [f"{name[4:]} must be from -100 to 100" for name in names]
         again, more, send, pause, done = (self.label() for _ in range(5))
         moving = t.take(1)
+        # A function in one slot can change a setting that another slot uses in the next round.
+        self.forget([{"op": op, "args": a}])
+        wheels = t.take(1) if op == "drive_until" and len(self.pairs) > 1 else None
+
+        def choose_wheels():
+            if wheels:
+                chosen = self.label()
+                self.jump(ev.opJr_True, chosen, moving)
+                t.emit(ev.opMove8_8, self.pair, wheels)
+                t.label(chosen)
+
         # What can change is kept, under names that no student variable has.
         kept = {name: self.number_slot() for name, v in zip(names, inputs) if isinstance(v, dict)}
         t.emit(ev.opMove8_8, 0, moving)
@@ -2073,7 +2085,7 @@ class Compiler:
             self.condition(condition, env, done, more)
         t.label(more)
         with self.scratch():
-            now = {name: self.between(v, env, -100, 100, message)
+            now = {name: self.sendable(name, self.between(v, env, -100, 100, message))
                    for (name, v, message) in zip(names, inputs, limits) if name in kept}
             self.jump(ev.opJr_False, send, moving)
             for name, value in now.items():
@@ -2082,13 +2094,14 @@ class Compiler:
             t.label(send)
             for name, value in now.items():
                 t.emit(ev.opMoveF_F, real(value), kept[name])
+            choose_wheels()
             t.emit(ev.opMove8_8, 1, moving)
         inner = replace(env, values=env.values | {name: Value("n", code) for name, code in kept.items()},
                         kinds=env.kinds | dict.fromkeys(kept, "n"))
         inputs = [{"op": "variable", "args": [name]} if name in kept else v for name, v in zip(names, inputs)]
         with self.scratch():
             if op == "drive_until":
-                self.drive("start_drive", inputs, inner)
+                self.drive("start_drive", inputs, inner, wheels)
             else:
                 self.motor_block("motor_start_at", [a[0], *inputs], inner)
         t.label(pause)
@@ -2096,9 +2109,20 @@ class Compiler:
         self.goto(again)
         t.label(done)
         if op == "drive_until":
-            self.each_pair(self.halt_motors)
+            choose_wheels()
+            self.each_pair(self.halt_motors, wheels)
         else:
             self.halt_motors(a[0])
+
+    def sendable(self, name, x):
+        """The nearest value a command can carry: whole speeds, and steering in halves."""
+        if not isinstance(x, bytes):
+            return x
+        steps, out = 2 if name == "the turn" else 1, self.number_slot()
+        self.t.emit(ev.opMath, ev.ROUND, self.scaled(x, steps), out)
+        if steps != 1:
+            self.t.emit(ev.opDivF, out, real(steps), out)
+        return out
 
     # Threads
 

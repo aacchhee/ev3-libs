@@ -164,6 +164,38 @@ destinations within the bounded repetitions. Timed drives contribute
 their rounded durations and measured drives contribute their full 10 s
 deadlines. Waits and fault handling affect the live deadline separately.
 
+## Moves with their own stop condition
+
+Brick Studio lessons have two moves that hold the condition that ends them.
+The [compiler](ev3libs/native.py) and the [simulator](ev3libs/machine.py)
+both support them.
+
+| Command | Meaning |
+| --- | --- |
+| `robot.drive_until(condition, turn, speed)` | Drive the chosen wheels. Steering is -100 to 100 as in the block, with 0 straight |
+| `robot.motor_until(ports, condition, speed)` | Run one or more motors, such as `'A'` or `'AD'` |
+
+- The condition is tested first. If it is already true, no motor starts and
+  the command only sends a stop. After that the brick tests it about every
+  10 ms, and the simulator every 20 ms. A shorter touch can be missed.
+- Steering and speed are read again after each test. They go from -100 to
+  100. A fixed value outside is refused before the start, a calculated one
+  stops the lesson. A new motor command is sent only when the whole speed
+  or the whole turn ratio (twice the steering) changes, because each command
+  restarts the wheel correction. A value that rounds to zero stops the
+  motors while the condition is still tested.
+- When the condition comes true the motors stop as `move_brake` or
+  `motor_brake` says. `drive_until` stops the wheels it started, also when
+  another stack chooses other wheels meanwhile. The new choice counts from
+  the next drive.
+- There is no time limit. A condition that never comes true leaves the
+  motors on until Back, or Stop in Brick Studio.
+- **A blocked or unplugged motor is not noticed** during these commands.
+  An unplugged sensor in the condition, the steering or the speed ends the
+  lesson with its fault.
+- If another stack stops the one with the command, the motors go on until a
+  stop command or the end of the lesson.
+
 ## Values calculated by the brick
 
 Assign one name with `=`, or update it with `+=`, `-=`, `*=`, `//=` or `%=`.
