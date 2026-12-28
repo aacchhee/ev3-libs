@@ -1729,6 +1729,8 @@ class Compiler:
         t, op, a = self.t, b["op"], b["args"]
         if OPERATIONS[op]["kind"] in ("loop", "branch"):
             return self.control(b, env, end)
+        if op in ("drive_until", "motor_until"):
+            return self.move_until(op, a, env)
         if OPERATIONS[op].get("family") == "motor":
             return self.motor_block(op, a, env)
         if OPERATIONS[op].get("family") == "movement":
@@ -2048,6 +2050,56 @@ class Compiler:
         else:
             self.drive(op, a, env)
 
+    def move_until(self, op, a, env):
+        """Move until the condition is true. The motors never start if it already is.
+
+        A new command restarts the firmware's wheel synchronisation, so one is only
+        sent when the speed or the steering has changed.
+        """
+        t = self.t
+        if op == "drive_until":
+            condition, *inputs = a
+            names = "the turn", "the speed"
+        else:
+            condition, inputs, names = a[1], a[2:], ("the speed",)
+        limits = [f"{name[4:]} must be from -100 to 100" for name in names]
+        again, more, send, pause, done = (self.label() for _ in range(5))
+        moving = t.take(1)
+        # What can change is kept, under names that no student variable has.
+        kept = {name: self.number_slot() for name, v in zip(names, inputs) if isinstance(v, dict)}
+        t.emit(ev.opMove8_8, 0, moving)
+        t.label(again)
+        with self.scratch():
+            self.condition(condition, env, done, more)
+        t.label(more)
+        with self.scratch():
+            now = {name: self.between(v, env, -100, 100, message)
+                   for (name, v, message) in zip(names, inputs, limits) if name in kept}
+            self.jump(ev.opJr_False, send, moving)
+            for name, value in now.items():
+                self.jump(ev.opJr_NeqF, send, real(value), kept[name])
+            self.goto(pause)
+            t.label(send)
+            for name, value in now.items():
+                t.emit(ev.opMoveF_F, real(value), kept[name])
+            t.emit(ev.opMove8_8, 1, moving)
+        inner = replace(env, values=env.values | {name: Value("n", code) for name, code in kept.items()},
+                        kinds=env.kinds | dict.fromkeys(kept, "n"))
+        inputs = [{"op": "variable", "args": [name]} if name in kept else v for name, v in zip(names, inputs)]
+        with self.scratch():
+            if op == "drive_until":
+                self.drive("start_drive", inputs, inner)
+            else:
+                self.motor_block("motor_start_at", [a[0], *inputs], inner)
+        t.label(pause)
+        t.pause(POLL_MS)
+        self.goto(again)
+        t.label(done)
+        if op == "drive_until":
+            self.each_pair(self.halt_motors)
+        else:
+            self.halt_motors(a[0])
+
     # Threads
 
     def stack(self, stack):
@@ -2279,7 +2331,7 @@ class NativeLesson:
         self.required = done.required
         self._blocks = done.numbered
         self.motor_mask = facts.motors
-        self.endless = bool(done.hats or done.ops & {"forever", "wait_until", *TESTS})
+        self.endless = bool(done.hats or done.ops & {"forever", "wait_until", "drive_until", "motor_until", *TESTS})
 
     def compile_with_ports(self):
         return self._image, self.required

@@ -540,6 +540,9 @@ class Machine:
                     yield .02
                     self.at = b
                 continue
+            if op in ("drive_until", "motor_until"):
+                yield from self.move_until(b, env, depth)
+                continue
             a = []
             for x in () if op == "until" else b["args"]:
                 a.append((yield from self.evaluate(x, env, depth)))
@@ -600,6 +603,29 @@ class Machine:
                     yield delay
                     continue
             yield 0
+
+    def move_until(self, b, env, depth):
+        """Move until the condition is true. Changed speed or steering takes effect on the way."""
+        op, a = b["op"], b["args"]
+        if op == "drive_until":
+            condition, *inputs = a
+            start, stop, ports = "start_drive", "stop_moving", []
+        else:
+            condition, inputs = a[1], a[2:]
+            start, stop, ports = "motor_start_at", "motor_stop", a[:1]
+        sent = None
+        while not (yield from self.evaluate(condition, env, depth)):
+            wanted = []
+            for x in inputs:
+                wanted.append((yield from self.evaluate(x, env, depth)))
+            self.at = b
+            if wanted != sent:
+                self.motion(start, ports + wanted)
+                sent = wanted
+            yield .02
+            self.at = b
+        self.at = b
+        self.motion(stop, ports)
 
     def run(self, seconds=10):
         self.tests = {id(s): dict(s, op=TESTS[s["op"]]) for s in self.program if s["op"] in TESTS}

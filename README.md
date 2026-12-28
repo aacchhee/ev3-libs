@@ -12,7 +12,7 @@ transfer. It is installed automatically. See its [copyright and GPL-3.0-or-later
 notice](ev3-dc-notice.txt).
 
 ```sh
-python -m pip install "ev3-libs @ git+https://github.com/aacchhee/ev3-libs.git@v1.1.1"
+python -m pip install "ev3-libs @ git+https://github.com/aacchhee/ev3-libs.git@v1.2.0"
 ```
 
 Python 3.10 or newer is required. The library installs its pinned hardware driver.
