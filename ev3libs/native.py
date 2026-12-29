@@ -36,6 +36,10 @@ FOREVER = 1_000_000_000             # ms, more than eleven days
 SYNC_LIMIT = 21_000_000             # the firmware multiplies this by up to 100
 STALL_MS = 1000
 POLL_MS = 10
+SAMPLE_TRIES = 100
+# The firmware (d_uart_mod.c) holds back an infrared sensor for 1.1 s after each change of mode.
+INFRARED_MS = 1100
+INFRARED_POLL_MS = 20
 ROUND_MS = 20                       # a fast "repeat until" round, as in the simulator
 MAX_STATEMENTS = 4000
 STEP = 4                            # DATA16 global after the four protocol bytes
@@ -1048,7 +1052,7 @@ class Compiler:
         device, now, busy, tries = (t.take(1) for _ in range(4))
         poll, again, ready, found = (self.label() for _ in range(4))
         with self.alone(self.contended(port)):
-            t.emit(ev.opMove8_8, 100, tries)
+            t.emit(ev.opMove8_8, SAMPLE_TRIES, tries)
             t.label(poll)
             t.emit(ev.opInput_Device, ev.GET_TYPEMODE, 0, port, device, now)
             for kind in sensor.type_ids[:-1]:
@@ -1084,7 +1088,7 @@ class Compiler:
             t.label(again)
             t.emit(ev.opSub8, tries, 1, tries)
             self.jump(ev.opJr_False, self.fault(sensor.timeout, port + 1), tries)
-            t.pause(POLL_MS)
+            t.pause(INFRARED_POLL_MS if ev.EV3_IR in sensor.type_ids else POLL_MS)
             self.goto(poll)
             t.label(ready)
         return values
