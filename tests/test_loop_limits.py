@@ -214,3 +214,9 @@ class PythonLoops(TestCase):
         self.assertEqual(Lesson(from_python(count)).simulate()["seconds"], 0)
         watch = "n = 0\nwhile robot.timer() < 1:\n    n += 1\n"
         self.assertEqual(Lesson(from_python(watch)).simulate()["variables"]["n"], 50)
+
+    def test_yes_and_no_in_a_list_add_up_as_one_and_zero(self):
+        lesson = Lesson(from_python("s = []\ns.append(robot.pressed(1))\ns.append(1 > 0)\ns.append(True)\n"
+                                    "robot.write(sum(s) * 100 + max(s) * 10 + min(s), 1)"))
+        self.assertEqual([e[2] for e in lesson.simulate()["events"] if e[1] == "write"], [210])
+        self.assertTrue(lesson.robot().compile())

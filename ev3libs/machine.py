@@ -283,7 +283,8 @@ class Machine:
             return (text(a[0]) * max(0, integer(a[1], -1e9, 1e9)))[:TEXT_LIMIT] if isinstance(a[0], str) else (
                 number(a[0] * a[1]))
         if op in ("total", "lowest", "highest"):
-            items = list(map(number, self.lists.get(a[0], [])))
+            # Python and the brick count True as 1.
+            items = [number(int(x) if isinstance(x, bool) else x) for x in self.lists.get(a[0], [])]
             if not items and op != "total":
                 raise ValueError("The list has 0 items")
             return number(sum(items)) if op == "total" else (min if op == "lowest" else max)(items)

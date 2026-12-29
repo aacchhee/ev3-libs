@@ -183,14 +183,17 @@ both support them.
   stops the lesson. A new motor command is sent only when the whole speed
   or the whole turn ratio (twice the steering) changes, because each command
   restarts the wheel correction. A value that rounds to zero stops the
-  motors while the condition is still tested.
+  motors while the condition is still tested. The simulator uses the value
+  without rounding, so there a speed of 0.3 still moves a little.
 - When the condition comes true the motors stop as `move_brake` or
   `motor_brake` says. `drive_until` stops the wheels it started, also when
   another stack chooses other wheels meanwhile. The new choice counts from
   the next drive.
 - There is no time limit. A condition that never comes true leaves the
   motors on until Back, or Stop in Brick Studio.
-- **A blocked or unplugged motor is not noticed** during these commands.
+- **A blocked or unplugged motor may not be noticed** during these commands.
+  With a fixed speed and steering it is not. With a calculated one, the next
+  new command finds an unplugged motor and ends the lesson.
   An unplugged sensor in the condition, the steering or the speed ends the
   lesson with its fault.
 - If another stack stops the one with the command, the motors go on until a
