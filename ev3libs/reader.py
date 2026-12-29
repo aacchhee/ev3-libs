@@ -4,8 +4,9 @@ import ast
 import builtins
 import math
 import re
+from unicodedata import normalize
 
-from .operations import DEFAULTS, NUMBERS, ROBOT_CALLS
+from .operations import DEFAULTS, NUMBERS, OPERATIONS, ROBOT_CALLS
 
 BINARY = {ast.Add: "plus", ast.Sub: "minus", ast.Mult: "multiply", ast.Div: "divide",
           ast.Mod: "mod", ast.Lt: "less", ast.Gt: "greater", ast.Eq: "equal",
@@ -161,6 +162,7 @@ class Reader:
         self.whole = False      # statements stand in def lesson(robot)
         self.top = Place()
         self.meet(tree)
+        self.compose(tree)
         body = self.unwrap(tree.body)
         self.body = body
         for n in body:
@@ -197,6 +199,17 @@ class Reader:
                         if isinstance(x, ast.Name) and x.id == a.arg:
                             x.id = "robot"
                     a.arg = "robot"
+
+    @staticmethod
+    def compose(tree):
+        """A quoted name is spelled as Python spells the name itself: ä can be typed as one character or two."""
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Call) and Reader.robot_method(n.func) and n.func.attr in ROBOT_CALLS:
+                params = ROBOT_CALLS[n.func.attr]["args"]
+                for key, v in [*zip(params, n.args), *((k.arg, k.value) for k in n.keywords)]:
+                    if (str(params.get(key)).startswith("@") and isinstance(v, ast.Constant)
+                            and isinstance(v.value, str)):
+                        v.value = normalize("NFKC", v.value)
 
     def unwrap(self, body):
         """Accept a saved lesson, bare statements, or a file with a main part."""
@@ -1167,13 +1180,8 @@ class Reader:
             old = ast.copy_location(ast.Name(target.id, ast.Load()), n)
         else:
             refuse(n, "Store a value under one name", "OneName")
-        text = self.is_text(old) or self.is_text(n.value)
-        if isinstance(target, ast.Name) and op in (ast.Add, ast.Sub) and not text:
+        if isinstance(target, ast.Name) and (op is ast.Add or op is ast.Sub and not self.is_text(n.value)):
             value = self.arithmetic(n.value, place)
-            if changes(value):
-                # Python reads the old value first.
-                name = self.name(target, place)
-                return [node("set", name, node(BINARY[op], node("variable", name), value))]
             if op is ast.Sub:
                 value = -value if fixed(value) else node("minus", 0, value)
             return [node("change", self.name(target, place), value)]
@@ -1382,9 +1390,7 @@ class Reader:
     def arithmetic(self, n, place):
         """A number to calculate with. True counts as 1."""
         value = self.expr(n, place)
-        if isinstance(value, bool):
-            return int(value)
-        return node("choose", value, 1, 0) if self.yes_no(n) else value
+        return int(value) if isinstance(value, bool) else value
 
     def truth(self, n, place):
         """A condition. A list counts as true when it has items."""
@@ -1743,7 +1749,8 @@ class Reader:
                 first.value, str) and first.value.strip("+-").lower() in ("inf", "infinity"):
             return -LARGEST if first.value.startswith("-") else LARGEST
         if name in ("int", "float") and self.yes_no(first) and first is not None:
-            return self.arithmetic(first, place)
+            value = self.arithmetic(first, place)
+            return node("trunc", value) if isinstance(value, dict) else value
         values = self.arguments(n, place, *((2,) if name == "pow" else (1,)))
         if name in ("int", "float", "abs") and self.is_text(first) and not isinstance(first, ast.Constant):
             refuse(n, "Text cannot become a number on the EV3", "ConvertText")
@@ -1753,15 +1760,17 @@ class Reader:
         if name == "abs":
             return node("math", "abs", value)
         if name == "bool":
-            return node("not", node("not", self.truth(first, place)))
+            value = self.truth(first, place)
+            sure = isinstance(value, bool) or isinstance(value, dict) and OPERATIONS[value["op"]]["kind"] == "bool"
+            return value if sure else node("not", node("not", value))
         if isinstance(value, str):
             try:
                 return int(value) if name == "int" else float(value)
             except ValueError:
                 refuse(n, "This text is not a number", "NotNumber")
         if name == "int":
-            if fixed(value):
-                return int(value)
+            if type(value) is int:
+                return value
             whole = isinstance(value, dict) and value["op"] in ("round", "random", "length", "size", "trunc")
             return value if whole else node("trunc", value)
         return value if fixed(value) else node("plus", value, 0)      # float

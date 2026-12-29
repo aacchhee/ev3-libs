@@ -164,6 +164,17 @@ destinations within the bounded repetitions. Timed drives contribute
 their rounded durations and measured drives contribute their full 10 s
 deadlines. Waits and fault handling affect the live deadline separately.
 
+## Values of Brick Studio lessons
+
+The brick gives each variable, list, input and answer of a function one
+kind: number, yes/no or text. The [simulator](ev3libs/machine.py) asks the
+[compiler](ev3libs/native.py) for these kinds and stores what the brick
+stores. Beside numbers, yes is 1 and no is 0. A calculation takes yes and
+no as 1 and 0 too, and a speed, a time or a distance does not. A variable
+that is read before its first value is 0, no or the text "0". One that
+never gets a value is refused by both. `x += y` is Python's: text gets
+longer, and the old value is read before `y` is worked out.
+
 ## Moves with their own stop condition
 
 Brick Studio lessons have two moves that hold the condition that ends them.

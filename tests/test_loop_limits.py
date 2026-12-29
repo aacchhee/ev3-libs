@@ -231,10 +231,47 @@ class PythonLoops(TestCase):
                 self.assertEqual([e[2] for e in lesson.simulate()["events"] if e[1] == "write"], [shown])
                 self.assertTrue(lesson.robot().compile())
 
+    def test_the_simulator_stores_what_the_brick_stores(self):
+        yes, touch = dict(op="greater", args=[2, 1]), "robot.pressed(1)"
+        for source, shown in ((f"s = []\ns.append({touch})\ns.append(1 > 2)\ns.sort()\nrobot.write(s[0], 1)", False),
+                              (f"robot.write(x, 1)\nx = {touch}", False),
+                              ("robot.write(x, 1)\nx = 'a'", "0"),
+                              (f"def f(a):\n    robot.write(a, 1)\n    a = 5\nf({touch})", 1),
+                              (f"def f(a):\n    if a > 1:\n        return {touch}\n    return 7\nrobot.write(f(2), 1)", 1),
+                              (f"robot.write({touch} if robot.timer() < 9 else 5, 1)", 1),
+                              (f"x = 5\nb = {touch}\nx += b\nrobot.write(x + b, 1)", 7),
+                              ("def f(t):\n    t += 'b'\n    robot.write(t, 1)\nf('a')", "ab"),
+                              ("def f():\n    global a\n    a = 10\n    return 1\na = 3\na += f()\nrobot.write(a, 1)", 4)):
+            with self.subTest(source):
+                lesson = Lesson(from_python(source))
+                value = next(e[2] for e in lesson.simulate(dict(touch1=1))["events"] if e[1] == "write")
+                self.assertEqual((type(value), value), (type(shown), shown))
+                self.assertTrue(lesson.robot().compile())
+        # A step from the blocks adds yes as 1 too, and Python can be written back from it.
+        self.assertEqual(from_python("x += 2 > 1")[0]["body"], [dict(op="change", args=["x", yes])])
+
+    def test_a_variable_without_any_value_is_named_by_both(self):
+        lesson = Lesson(from_python("robot.write(x, 1)"))
+        for run in (lesson.simulate, lambda: lesson.robot().compile()):
+            with self.assertRaisesRegex(ValueError, "assign x before using it"):
+                run()
+
+    def test_an_emptied_list_does_not_change_the_wheels(self):
+        source = "robot.wheels('A', 'D')\nrobot.drive(1, speed=20)\n"
+        for first in ("", "robot.delete_all('s')\n"):
+            robot = Lesson(from_python(first + source + "robot.write(robot.size('s'), 1)")).robot()
+            robot.compile()
+            self.assertEqual(robot.motor_mask, 9)
+
+    def test_two_spellings_of_a_letter_are_one_name(self):
+        program = from_python("Za\u0308hler = [1, 2]\nrobot.write(robot.size('Za\u0308hler'), 1)")
+        self.assertEqual([e[2] for e in Lesson(program).simulate()["events"] if e[1] == "write"], [2])
+
     def test_a_value_that_is_no_number_is_named(self):
-        for value, kind in (("a", "text"), (dict(op="greater", args=[2, 1]), "yes/no")):
-            with self.subTest(value):
-                step = dict(op="write", args=[dict(op="most", args=[value, 2]), 1])
+        yes = dict(op="greater", args=[2, 1])
+        for step, kind in ((dict(op="write", args=[dict(op="most", args=["a", 2]), 1]), "text"),
+                           (dict(op="wait", args=[yes]), "yes/no")):
+            with self.subTest(step):
                 lesson = Lesson([dict(op="start", args=[], body=[step])])
                 for run in (lesson.simulate, lambda: lesson.robot().compile()):
                     with self.assertRaisesRegex(ValueError, "Use a number here, not .*" + kind):

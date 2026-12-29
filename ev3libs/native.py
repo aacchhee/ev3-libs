@@ -231,7 +231,6 @@ class Kinds:
                 if op in ("set", "change"):
                     table = env if a[0] in env else self.variables
                     table.setdefault(a[0], None)
-                    # Adding only makes sense for numbers. Text is replaced, as in the simulator.
                     kind = self.of(a[1], env)
                     self.merge(table, a[0], "n" if op == "change" and kind == "b" else kind)
                 elif op in ("append", "insert"):
@@ -303,7 +302,8 @@ class Compiler:
                 if setting["op"] == "wheels":
                     first_pair = "".join(setting["args"])
                     break
-                if setting["op"] != "set" or isinstance(setting["args"][1], dict):
+                if setting["op"] != "delete_all" and (
+                        setting["op"] != "set" or isinstance(setting["args"][1], dict)):
                     break
         self.pairs = [first_pair]
         for b in every(program):
@@ -429,17 +429,22 @@ class Compiler:
             out = self.number_slot()
             self.choose(a, env, lambda x: t.emit(ev.opMoveF_F, real(self.number(x, env, logical=True)), out))
             return out
+
+        def count(x):
+            """A number in a calculation, where yes counts as 1 as in Python."""
+            return self.number(x, env, logical=True)
+
         if op == "power":
-            return self.power(self.number(a[0], env), self.number(a[1], env))
+            return self.power(count(a[0]), count(a[1]))
         if op in ("least", "most"):
-            x, y = self.number(a[0], env), self.number(a[1], env)
+            x, y = count(a[0]), count(a[1])
             out, done = self.number_slot(x), self.label()
             self.jump(ev.opJr_LteqF if op == "least" else ev.opJr_GteqF, done, out, real(y))
             t.emit(ev.opMoveF_F, real(y), out)
             t.label(done)
             return out
         if op == "trunc":
-            x = self.number(a[0], env)
+            x = count(a[0])
             if not isinstance(x, bytes):
                 return math.trunc(x)
             out, done = self.number_slot(), self.label()
@@ -453,9 +458,9 @@ class Compiler:
         if op in ("find", "occurs"):
             return self.search(op, a[0], a[1], env)
         if op in ("plus", "minus", "multiply", "divide", "mod"):
-            return self.arithmetic(op, self.number(a[0], env), self.number(a[1], env))
+            return self.arithmetic(op, count(a[0]), count(a[1]))
         if op == "round":
-            x = self.number(a[0], env)
+            x = count(a[0])
             if not isinstance(x, bytes):
                 return math.floor(x + .5)
             out = self.number_slot()
@@ -463,7 +468,7 @@ class Compiler:
             t.emit(ev.opMath, ev.FLOOR, out, out)
             return out
         if op == "math":
-            return self.function(a[0], self.number(a[1], env))
+            return self.function(a[0], count(a[1]))
         if op == "random":
             return self.random(*(self.integer(x, env, -1000000, 1000000) for x in a))
         if op == "length":
@@ -823,7 +828,7 @@ class Compiler:
         if op == "copies":
             return self.copies(self.text(a[0], env), self.integer(a[1], env, -1e9, 1e9))
         if op == "decimals":
-            x = self.number(a[0], env)
+            x = self.number(a[0], env, logical=True)
             if not isinstance(x, bytes):
                 return quoted(f"{x + 0:{a[1]}}")
             out, plain = t.take(4, 8), self.number_slot()
@@ -1814,13 +1819,18 @@ class Compiler:
 
     def assign(self, op, a, env):
         t, target = self.t, self.variable(a[0], env)
+        if op == "change" and (target.kind == "t" or any(
+                v["op"] == "result" for v in every([v for v in a if isinstance(v, dict)], values=True))):
+            # As in Python, text gets longer, and the old value is read before a function runs.
+            old = {"op": "variable", "args": a[:1]}
+            op, a = "set", [a[0], {"op": "plus", "args": [old, a[1]]}]
         if target.kind == "t":
             t.emit(ev.opStrings, ev.DUPLICATE, self.text(a[1], env), target.code)
         elif op == "set":
             t.emit(ev.opMoveF_F, real(self.number(a[1], env, logical=True)), target.code)
         else:
             # One instruction, so two stacks can count together.
-            t.emit(ev.opAddF, target.code, real(self.number(a[1], env)), target.code)
+            t.emit(ev.opAddF, target.code, real(self.number(a[1], env, logical=True)), target.code)
             self.checked(target.code)
 
     def adjust(self, op, a, env):

@@ -183,6 +183,27 @@ class Simulator:
         self.audio = None
 
 
+EMPTY = {None: 0, "n": 0, "b": False, "t": "0"}     # what the brick stores before the first "set"
+
+
+class Scope(dict):
+    """The inputs of a running function, and what the brick keeps in each."""
+    kinds = {}
+
+
+def kept(value, kind):
+    """The value as the brick stores it: 1 for yes beside numbers, and no or "0" for something without a value yet."""
+    if kind == "t":
+        return value if isinstance(value, str) else "0"
+    return value if isinstance(value, str) or kind is None else bool(value) if kind == "b" else (
+        int(value) if isinstance(value, bool) else value)
+
+
+def count(value):
+    """A number in a calculation. Yes counts as 1, as in Python and on the brick."""
+    return number(kept(value, "n"))
+
+
 class Machine:
     def __init__(self, program, device, seed=None):
         self.program = validate(program)
@@ -200,16 +221,31 @@ class Machine:
         self.functions = {s["args"][0]: s for s in program if s["op"] == "define"}
         self.finished = False
         self.calling = {}
-        self.numeric = self.numbers()
-
-    def numbers(self):
-        """The variables and lists that hold numbers on the brick. True is stored there as 1."""
         from .native import Kinds
+        self.scopes = {}    # what a value is on the brick, and the inputs of the function it calls
         try:
-            kinds = Kinds(self.program)
+            self.kinds = Kinds(self.program)
         except ValueError:      # Check explains why this lesson does not fit the brick.
-            return set(), set()
-        return [{name for name, kind in table.items() if kind == "n"} for table in (kinds.variables, kinds.lists)]
+            self.kinds = None
+
+    def kind(self, name, env):
+        """What the brick keeps in a variable: numbers (n), yes/no (b) or text (t)."""
+        if name in env:
+            return env.kinds.get(name) if isinstance(env, Scope) else None
+        return self.kinds and self.kinds.variables.get(name)
+
+    def scope(self, v, env):
+        """What this call or choice gives on the brick, and the kinds of the function's inputs."""
+        kinds = env.kinds if isinstance(env, Scope) else {}
+        key = id(v), *sorted((name, kind or "") for name, kind in kinds.items())
+        if key not in self.scopes:
+            answer, inner = {}, {}
+            if self.kinds and v["op"] in ("call", "result"):
+                inner = self.kinds.call(v, kinds, (), answer)
+            elif self.kinds:
+                answer["the answer"] = self.kinds.of(v, kinds)
+            self.scopes[key] = answer.get("the answer"), inner
+        return self.scopes[key]
 
     def evaluate(self, v, env, depth):
         """A value that may call the program's own functions, which can take time."""
@@ -219,7 +255,7 @@ class Machine:
         if op in ("and", "or", "choose"):
             first = yield from self.evaluate(args[0], env, depth)
             if op == "choose":
-                return (yield from self.evaluate(args[1 if first else 2], env, depth))
+                return kept((yield from self.evaluate(args[1 if first else 2], env, depth)), self.scope(v, env)[0])
             return bool(first and (yield from self.evaluate(args[1], env, depth))) if op == "and" else bool(
                 first or (yield from self.evaluate(args[1], env, depth)))
         a = []
@@ -227,7 +263,7 @@ class Machine:
             a.append((yield from self.evaluate(x, env, depth)))
         if op == "result":
             at = self.at
-            result = yield from self.function(a, depth)
+            result = yield from self.function(a, depth, self.scope(v, env))
             self.at = at
             return result
         return self.value({"op": op, "args": a}, env)
@@ -240,8 +276,9 @@ class Machine:
             self.calling[id(v)] = v["op"] == "result" or any(map(self.calls, v["args"]))
         return self.calling[id(v)]
 
-    def function(self, a, depth):
+    def function(self, a, depth, scope):
         """Run a function and return what it gives back."""
+        answer, kinds = scope
         if a[0] not in self.functions:
             raise ValueError(f"Define {a[0]} first")
         fn = self.functions[a[0]]
@@ -249,8 +286,10 @@ class Machine:
         vals = a[1] if isinstance(a[1], tuple) else (a[1],) if args else ()
         if len(args) != len(vals):
             raise ValueError(f"{a[0]} expects {len(args)} inputs")
-        end = yield from self.execute(fn["body"], dict(zip(args, vals)), depth + 1)
-        return end[1] if isinstance(end, tuple) else 0
+        env = Scope((name, kept(v, kinds.get(name))) for name, v in zip(args, vals))
+        env.kinds = kinds
+        end = yield from self.execute(fn["body"], env, depth + 1)
+        return kept(end[1], answer) if isinstance(end, tuple) else EMPTY[answer]
 
     def value(self, v, env):
         if not isinstance(v, dict):
@@ -261,7 +300,7 @@ class Machine:
         if op == "or":
             return bool(self.value(args[0], env) or self.value(args[1], env))
         if op == "choose":
-            return self.value(args[1 if self.value(args[0], env) else 2], env)
+            return kept(self.value(args[1 if self.value(args[0], env) else 2], env), self.scope(v, env)[0])
         a = [self.value(x, env) for x in args]
         if op in BINARY:
             if op == "plus" and any(isinstance(x, str) for x in a):
@@ -269,7 +308,7 @@ class Machine:
                     raise ValueError("Use str() to put a number in text")
                 return (text(a[0]) + text(a[1]))[:TEXT_LIMIT]
             if op in ("plus", "minus", "multiply", "divide", "mod"):
-                return number(BINARY[op](*map(number, a)))
+                return number(BINARY[op](*map(count, a)))
             if any(isinstance(x, str) for x in a):
                 if op != "equal":
                     raise ValueError("Compare a number with a number")
@@ -284,19 +323,18 @@ class Machine:
         if op == "length":
             return len(text(a[0]))
         if op == "power":
-            return number(power(*map(number, a)))
+            return number(power(*map(count, a)))
         if op in ("least", "most"):
-            return (min if op == "least" else max)(map(number, a))
+            return (min if op == "least" else max)(map(count, a))
         if op == "trunc":
-            return math.trunc(number(a[0]))
+            return math.trunc(count(a[0]))
         if op == "decimals":
-            return f"{number(a[0]) + 0:{a[1]}}"
+            return f"{count(a[0]) + 0:{a[1]}}"
         if op == "copies":
             return (text(a[0]) * max(0, integer(a[1], -1e9, 1e9)))[:TEXT_LIMIT] if isinstance(a[0], str) else (
                 number(a[0] * a[1]))
         if op in ("total", "lowest", "highest"):
-            # Python and the brick count True as 1.
-            items = [number(int(x) if isinstance(x, bool) else x) for x in self.lists.get(a[0], [])]
+            items = [count(x) for x in self.lists.get(a[0], [])]
             if not items and op != "total":
                 raise ValueError("The list has 0 items")
             return number(sum(items)) if op == "total" else (min if op == "lowest" else max)(items)
@@ -308,16 +346,16 @@ class Machine:
             return wanted in items if op == "contains" else items.count(wanted) if op == "occurs" else (
                 items.index(wanted) + 1)
         if op == "round":
-            return math.floor(number(a[0]) + .5)
+            return math.floor(count(a[0]) + .5)
         if op == "math":
-            return number(MATH[a[0]](number(a[1])))
+            return number(MATH[a[0]](count(a[1])))
         if op == "args":
             values = (a[0],) + (a[1] if isinstance(a[1], tuple) else (a[1],))
             if len(values) > 24 or any(isinstance(v, (list, tuple)) for v in values):
                 raise ValueError("Use up to 24 simple inputs")
             return values
         if op == "variable":
-            return env.get(a[0], self.variables.get(a[0], 0))
+            return self.stored(a[0], env)
         if op in ("size", "items", "item"):
             items = self.lists.get(a[-1], [])
             if op == "item":
@@ -373,6 +411,13 @@ class Machine:
         if op in TESTS:
             return self.value(self.tests[id(b)], env)
         return self.value(args[0], env)
+
+    def stored(self, name, env):
+        if name in env:
+            return env[name]
+        if self.kinds and name not in self.kinds.variables:     # Check refuses this lesson too.
+            raise ValueError(f"assign {name} before using it")
+        return self.variables.get(name, EMPTY[self.kind(name, env)])
 
     @staticmethod
     def position(value, size, extra=0):
@@ -458,26 +503,22 @@ class Machine:
         d = self.device
         if OPERATIONS[op].get("family") in ("motor", "movement"):
             return self.motion(op, a)
-        if op in ("set", "change"):
+        if op == "set":
             name, val = a
-            dst = env if name in env else self.variables
-            if isinstance(val, bool) and (op == "change" or dst is self.variables and name in self.numeric[0]):
-                val = int(val)
-            if op == "change" and type(dst.get(name, 0)) in (int, float):
-                val = number(dst.get(name, 0) + number(val))
-            dst[name] = val
+            (env if name in env else self.variables)[name] = kept(val, self.kind(name, env))
         elif op == "sort":
             items = self.lists.setdefault(a[0], [])
-            for x in items:
-                number(x)
+            if any(isinstance(x, str) for x in items):
+                raise ValueError("Only numbers can be sorted")
             items.sort(reverse=a[1])
         elif op in ("append", "delete", "delete_all", "insert", "replace"):
             name = a[1] if op == "replace" else a[-1]
             items = self.lists.setdefault(name, [])
-            if op in ("append", "insert", "replace") and not isinstance(a[-1] if op == "replace" else a[0], (str, int, float)):
-                raise ValueError("Store numbers or text in lists")
-            if name in self.numeric[1]:
-                a = [int(x) if isinstance(x, bool) else x for x in a]
+            if op in ("append", "insert", "replace"):
+                at = 2 if op == "replace" else 0
+                if not isinstance(a[at], (str, int, float)):
+                    raise ValueError("Store numbers or text in lists")
+                a = [*a[:at], kept(a[at], self.kinds and self.kinds.lists.get(name)), *a[at + 1:]]
             if op == "append":
                 items.append(a[0])
             elif op == "insert":
@@ -561,9 +602,13 @@ class Machine:
                 yield from self.move_until(b, env, depth)
                 continue
             a = []
+            # As in Python, "change" reads the old value before a function runs.
+            old = self.stored(b["args"][0], env) if op == "change" else None
             for x in () if op == "until" else b["args"]:
                 a.append((yield from self.evaluate(x, env, depth)))
             self.at = b
+            if op == "change":
+                op, a = "set", [a[0], self.value({"op": "plus", "args": [old, a[1]]}, env)]
             if op in ("break", "continue"):
                 return op
             if op in ("return", "leave"):
@@ -592,7 +637,7 @@ class Machine:
                     quick = op == "repeat" or self.pace[id(b)] == CALCULATES
                     yield 0 if quick else max(0, .02 - spent) if op == "until" or not spent else 0
             elif op == "call":
-                yield from self.function(a, depth)
+                yield from self.function(a, depth, self.scope(b, env))
             elif op in ("broadcast", "broadcast_wait"):
                 # A receiver starts again, even when it still works on an earlier message.
                 heard = [s for s in self.program
