@@ -167,6 +167,46 @@ class Until(unittest.TestCase):
         self.assertEqual(run("robot.motor_until('A', robot.pressed(1), 30)", lambda ms: ms >= 500),
                          [(0, "run", 1, 30), (500, "stop", 1)])
 
+    def test_a_jittering_value_sends_no_command_twice(self):
+        # The readings change in every round, the whole numbers in the command only once.
+        light = lambda ms: 40 + ms // 10 % 3 + (50 if ms >= 1000 else 0)
+        for source in ("robot.drive_until(robot.pressed(1), 0, 20 + robot.reflection(3) * 0.1)",
+                       "robot.drive_until(robot.pressed(1), 0.05 * robot.reflection(3), 30)",
+                       "robot.motor_until('A', robot.pressed(1), 20 + robot.reflection(3) * 0.1)"):
+            with self.subTest(source):
+                sent = [s for s in run(source, lambda ms: ms >= 2000, light) if s[1] != "stop"]
+                self.assertEqual([s[0] for s in sent], [0, 1000])
+                self.assertNotEqual(sent[0][3:], sent[1][3:])
+        still = run("robot.drive_until(robot.pressed(1), 0, robot.reflection(3) * 0.01)", lambda ms: ms >= 500, light)
+        self.assertEqual([s[:2] for s in still], [(0, "stop"), (0, "stop"), (500, "stop"), (500, "stop")])
+
+    def test_steering_keeps_its_half_steps(self):
+        # The turn ratio is twice the steering, so 12.5 is a command of its own.
+        for turn, ratio in ((12, 24), (12.5, 25), (13, 26), (-12.5, -25)):
+            source = f"v = 0\nv = {turn}\nrobot.drive_until(robot.pressed(1), v, 40)"
+            self.assertEqual(run(source, lambda ms: ms >= 20)[0], (0, "drive", 6, 40, ratio))
+
+    def test_a_speed_set_in_one_slot_counts_in_the_next_round(self):
+        source = ("def f():\n    robot.motor_start('A', 'clockwise')\n    return robot.pressed(1)\n"
+                  "def g():\n    robot.motor_speed('A', 10)\n    return 30\n"
+                  "robot.motor_speed('A', 50)\nrobot.drive_until(f(), 0, g())")
+        speeds = [s[3] for s in run(source, lambda ms: ms >= 50) if s[1] == "run"]
+        self.assertEqual((speeds[0], set(speeds[1:])), (50, {10}))
+
+    def test_the_wheels_that_started_are_the_ones_that_stop(self):
+        source = ("def f():\n    if robot.reflection(3) > 50:\n        robot.wheels('A', 'D')\n"
+                  "    return robot.pressed(1)\nrobot.drive_until(f(), 0, 20 + robot.reflection(3) * 0.1)\n"
+                  "robot.drive_until(robot.pressed(1), 0, 30)")
+        sent = run(source, lambda ms: ms >= 1000, lambda ms: 40 if ms < 500 else 90)
+        self.assertEqual(sent, [(0, "drive", 6, 24, 0), (500, "drive", 6, 29, 0),
+                                (1000, "stop", 2), (1000, "stop", 4),       # B and C, which drove
+                                (1000, "stop", 1), (1000, "stop", 8)])      # the next drive never starts
+        source = ("with robot.start():\n    robot.drive_until(robot.pressed(1), 0, 30)\n    robot.wait(1)\n"
+                  "with robot.start():\n    robot.wait(0.5)\n    robot.wheels('A', 'D')")
+        result = self.simulate(source, self.PRESSED)
+        self.assertEqual([e[:3] for e in result["events"]], [[0, "move", "BC"], [2, "stop", "B"], [2, "stop", "C"]])
+        self.assertEqual(result["angles"]["A"], 0)
+
     def test_one_step_with_its_own_faults(self):
         lesson = Lesson.from_python("robot.wait(0.5)\nrobot.drive_until(robot.pressed(1), 0, 30)").robot()
         self.assertEqual(len(lesson.steps()), 2)

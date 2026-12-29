@@ -369,7 +369,7 @@ class Machine:
             raise ValueError(f"The list has {size} items")
         return value
 
-    def motion(self, op, a):
+    def motion(self, op, a, wheels=None):
         d = self.device
         if op in ("motor_speed", "motor_brake", "reset_degrees", "motor_stop"):
             for p in a[0]:
@@ -395,7 +395,7 @@ class Machine:
                 d.brakes[p] = a[0]
             return 0
         if op == "stop_moving":
-            d.stop(self.wheels)
+            d.stop(wheels or self.wheels)
             return 0
         if op == "motor_to":
             speed = number(a[2], 1, 100)
@@ -414,7 +414,7 @@ class Machine:
             if op in ("motor", "motor_at"):
                 travel = a[2:4] if op == "motor" else a[1:3]
         else:
-            ports = self.wheels
+            ports = wheels or self.wheels
             if op in ("tank", "start_tank"):
                 vs = [number(v, -100, 100) for v in a[-2:]]
                 if op == "tank":
@@ -613,19 +613,21 @@ class Machine:
         else:
             condition, inputs = a[1], a[2:]
             start, stop, ports = "motor_start_at", "motor_stop", a[:1]
-        sent = None
+        sent = wheels = None
         while not (yield from self.evaluate(condition, env, depth)):
             wanted = []
             for x in inputs:
                 wanted.append((yield from self.evaluate(x, env, depth)))
             self.at = b
             if wanted != sent:
-                self.motion(start, ports + wanted)
+                # Another stack can choose other wheels meanwhile. These ones keep driving and stop.
+                wheels = wheels or self.wheels
+                self.motion(start, ports + wanted, wheels)
                 sent = wanted
             yield .02
             self.at = b
         self.at = b
-        self.motion(stop, ports)
+        self.motion(stop, ports, wheels)
 
     def run(self, seconds=10):
         self.tests = {id(s): dict(s, op=TESTS[s["op"]]) for s in self.program if s["op"] in TESTS}
