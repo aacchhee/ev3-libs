@@ -127,6 +127,12 @@ def changes(v):
     return any(b["op"] == "result" for b in inner(v))
 
 
+def runs(step):
+    """Does this step run one of the program's own functions, or take an item out of a list?"""
+    return step["op"] in ("call", "delete") or any(map(changes, step["args"])) or any(
+        runs(b) for field in ("body", "otherwise") for b in step.get(field, ()))
+
+
 def main_guard(n):
     return (isinstance(n, ast.If) and isinstance(n.test, ast.Compare) and isinstance(n.test.left, ast.Name)
             and n.test.left.id == "__name__")
@@ -154,6 +160,9 @@ class Reader:
         self.functions, self.variants, self.wanted = {}, {}, []
         self.first = []         # lists that the program needs from the start
         self.before = None      # steps that prepare a value of the current statement
+        self.places = {}        # where the calls stand that do more than give a value
+        self.silent = {}        # functions that only give a value
+        self.stored = False     # reading the target of an assignment, which Python does last
         self.waiting = None     # text that print(end="") has not finished
         self.used = {x.id for x in ast.walk(tree) if isinstance(x, ast.Name)} | {
             x.name for x in ast.walk(tree) if isinstance(x, ast.FunctionDef)} | {
@@ -517,7 +526,7 @@ class Reader:
             if source is not None:
                 key.append((name, "list", source))
             elif needs.get(name) == "word" and self.word(v, place) is None:
-                values.append(self.value(v, place))
+                values.append(self.expr(v, place))
             elif needs.get(name) in ("menu", "word"):
                 entry = self.choice(v, place, fn.name)
                 key.append((name, "menu", entry["args"][0] if isinstance(entry, dict) else entry))
@@ -526,7 +535,7 @@ class Reader:
                     refuse(n, "The EV3 cannot take text apart", "TextPart")
                 refuse(n, f"{fn.name} needs a list", "ListUse", name=fn.name)
             else:
-                values.append(self.value(v, place))
+                values.append(self.expr(v, place))
         name = fn.name
         if key:
             key = tuple(key)
@@ -538,7 +547,35 @@ class Reader:
         packed = values.pop() if values else ""
         while values:
             packed = node("args", values.pop(), packed)
-        return node("result" if value else "call", name, packed)
+        call = node("result" if value else "call", name, packed)
+        if not self.quiet(fn):
+            self.places[id(call)] = call, (self.stored, n.end_lineno, n.end_col_offset)
+        return call
+
+    def quiet(self, fn):
+        """Does this function only give a value? Then it does not matter when it runs."""
+        if fn.name not in self.silent:
+            self.silent[fn.name] = True     # if it calls itself, that adds nothing
+            self.silent[fn.name] = not any(
+                isinstance(x, (ast.Global, ast.Expr, ast.Delete))
+                or isinstance(x, ast.Subscript) and isinstance(x.ctx, ast.Store)
+                or isinstance(x, ast.Attribute) and x.attr == "pop"
+                or isinstance(x, ast.Name) and x.id in self.functions and not self.quiet(self.functions[x.id])
+                for b in fn.body for x in ast.walk(b))
+        return self.silent[fn.name]
+
+    def in_order(self, steps):
+        """Python runs functions from left to right. What must be prepared runs before the rest of the line."""
+        def calls(v):
+            if isinstance(v, dict):
+                for a in v["args"]:
+                    yield from calls(a)
+                if id(v) in self.places:
+                    yield self.places[id(v)][1]
+
+        found = [place for step in steps for place in calls(step)]
+        if found != sorted(found):
+            self.store_first()
 
     # Lists
 
@@ -665,8 +702,11 @@ class Reader:
 
     def prepare(self, *steps):
         if self.before is None:
-            raise Refusal(self.line, "Store the value under a name first", "StoreFirst")
+            self.store_first()
         self.before.extend(steps)
+
+    def store_first(self):
+        raise Refusal(self.line, "Store the value under a name first", "StoreFirst")
 
     def copied(self, name, source, first=None, last=None):
         """Append one list to another, all of it or the items from first to last."""
@@ -835,9 +875,12 @@ class Reader:
         """Read each statement. With a list of issues, note a refusal there and go on."""
         out = []
         for n in body:
-            outside, self.before, self.line = self.before, [], n.lineno
+            outside, self.before, self.line = (self.before, self.places), [], n.lineno
+            self.places = {}
             try:
                 steps = self.statement(n, place)
+                self.line = n.lineno
+                self.in_order(self.before + steps)
                 for block in self.before + steps:
                     out.append(self.locate(block, n.lineno))
             except ValueError as error:
@@ -845,7 +888,7 @@ class Reader:
                     raise
                 self.issues.append((error, n))
             finally:
-                self.before = outside
+                self.before, self.places = outside
         return out
 
     def locate(self, block, line):
@@ -912,12 +955,7 @@ class Reader:
                 return self.each(n, place)
             if isinstance(n.test, ast.Constant) and n.test.value and type(n.test.value) in (bool, int):
                 return [node("forever", body=self.statements(n.body, place))]
-            # The condition is worked out again in every round, so nothing can be prepared before the loop.
-            outside, self.before = self.before, None
-            try:
-                test = self.truth(n.test, place)
-            finally:
-                self.before = outside
+            test = self.condition(n.test, place)
             test = test["args"][0] if isinstance(test, dict) and test["op"] == "not" else (
                 not test if isinstance(test, bool) else node("not", test))
             return [node("until", test, body=self.statements(n.body, place))]
@@ -961,7 +999,7 @@ class Reader:
         if shape is not None:
             values = [self.expr(v, place) for v in n.value.elts]
             return [*(node("set", self.answer_name(fn.name, i), v) for i, v in enumerate(values, 1)), node("leave")]
-        return [node("return", self.value(n.value, place))]
+        return [node("return", self.expr(n.value, place))]
 
     def delete(self, n, place):
         out = []
@@ -1059,7 +1097,7 @@ class Reader:
     def written(self, n, place):
         """A value as text. A list is written with its brackets."""
         name = self.named(n, place)
-        return node("items", name) if name else self.value(n, place)
+        return node("items", name) if name else self.expr(n, place)
 
     def store(self, target, value, place):
         """Steps that put a finished value in a variable or a list."""
@@ -1067,7 +1105,11 @@ class Reader:
             name = self.list_name(target.value, place)
             if name is None:
                 refuse(target, "Use a list with a name", "ListUse", name=ast.unparse(target.value))
-            return node("replace", self.item_number(target.slice, name, place), name, value)
+            self.stored = True
+            try:
+                return node("replace", self.item_number(target.slice, name, place), name, value)
+            finally:
+                self.stored = False
         if not isinstance(target, ast.Name):
             refuse(target, "Store a value under one name", "OneName")
         if target.id == "robot":
@@ -1105,7 +1147,7 @@ class Reader:
             return self.several(targets[0], value, place)
         if any(isinstance(t, (ast.Tuple, ast.List)) for t in targets):
             refuse(n, "Store a value under one name", "OneName")
-        value = self.value(value, place)
+        value = self.expr(value, place)
         if len(targets) > 1 and isinstance(value, dict):
             first = self.store(targets[0], value, place)
             if first["op"] != "set":
@@ -1127,7 +1169,7 @@ class Reader:
                     refuse(target, "Give each list its own line", "OneName")
                 return [step for t, v in zip(names, value.elts) for step in self.assign(
                     ast.copy_location(ast.Assign([t], v), target), place)]
-            values = [self.value(v, place) for v in value.elts]
+            values = [self.expr(v, place) for v in value.elts]
         elif self.own_call(value, len(names)):
             self.prepare(self.apply(value, place, False))
             values = [node("variable", self.answer_name(value.func.id, i)) for i in range(1, len(names) + 1)]
@@ -1375,18 +1417,6 @@ class Reader:
         return isinstance(n, ast.Call) and self.robot_method(n.func) and (
             ROBOT_CALLS.get(n.func.attr, {"kind": ""})["kind"] == "bool" or n.func.attr == "button" and bool(n.args))
 
-    def value(self, n, place):
-        """A value to store or show. "a or b" gives one of the two, not True or False."""
-        if isinstance(n, ast.BoolOp) and not self.yes_no(n):
-            *first, last = n.values
-            out = self.value(last, place)
-            for item in reversed(first):
-                a = self.once(self.value(item, place), "kept")
-                test = a if not self.list_name(item, place) else self.truth(item, place)
-                out = node("choose", test, *((a, out) if isinstance(n.op, ast.Or) else (out, a)))
-            return out
-        return self.expr(n, place)
-
     def arithmetic(self, n, place):
         """A number to calculate with. True counts as 1."""
         value = self.expr(n, place)
@@ -1399,13 +1429,35 @@ class Reader:
             return node("greater", node("size", name), 0)
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
             return node("not", self.truth(n.operand, place))
+        if isinstance(n, ast.BoolOp):
+            first, *rest = n.values
+            out = self.truth(first, place)
+            for item in rest:
+                out = node(BINARY[type(n.op)], out, self.sometimes(self.truth, item, place))
+            return out
         return self.expr(n, place)
+
+    def condition(self, n, place):
+        """A condition that is worked out again and again, so nothing can be prepared before it."""
+        outside, self.before = self.before, None
+        try:
+            return self.truth(n, place)
+        finally:
+            self.before = outside
+
+    def sometimes(self, read, *args):
+        """Read a part that Python may skip. Its functions cannot run beforehand."""
+        ready = len(self.before or ())
+        value = read(*args)
+        if any(map(runs, (self.before or ())[ready:])):
+            self.store_first()
+        return value
 
     def arguments(self, n, place, *counts):
         if n.keywords or len(n.args) not in counts or any(isinstance(a, ast.Starred) for a in n.args):
             name = n.func.attr if isinstance(n.func, ast.Attribute) else ast.unparse(n.func)
             refuse(n, f"Check the inputs for {name}", "Inputs", name=name)
-        return [self.value(a, place) for a in n.args]
+        return [self.expr(a, place) for a in n.args]
 
     def library(self, f, n):
         """(module, name) of an imported function, or None."""
@@ -1448,13 +1500,17 @@ class Reader:
         if isinstance(n, ast.BinOp):
             return self.calculation(n, place)
         if isinstance(n, ast.BoolOp):
+            if self.yes_no(n):
+                return self.truth(n, place)
+            # "a or b" gives one of the two, not True or False.
             first, *rest = n.values
-            a = self.truth(first, place)
-            for item in rest:
-                a = node(BINARY[type(n.op)], a, self.truth(item, place))
-            return a
+            a = self.once(self.expr(first, place), "kept")
+            b = ast.copy_location(ast.BoolOp(n.op, rest), rest[0]) if len(rest) > 1 else rest[0]
+            b = self.sometimes(self.expr, b, place)
+            return node("choose", a, *((a, b) if isinstance(n.op, ast.Or) else (b, a)))
         if isinstance(n, ast.IfExp):
-            return node("choose", self.truth(n.test, place), self.value(n.body, place), self.value(n.orelse, place))
+            return node("choose", self.truth(n.test, place), *(
+                self.sometimes(self.expr, v, place) for v in (n.body, n.orelse)))
         if isinstance(n, ast.JoinedStr):
             return self.formatted(n, place)
         if isinstance(n, ast.Subscript):
@@ -1507,11 +1563,14 @@ class Reader:
 
     def comparison(self, n, place):
         parts, sides = [], [n.left, *n.comparators]
+        for s in sides[1:-1]:       # these are worked out twice
+            ready = len(self.before or ())
+            if not listed(s) and not self.list_name(s, place) and (
+                    changes(self.expr(s, place)) or any(map(runs, (self.before or ())[ready:]))):
+                refuse(n, "Store the middle value first", "Between")
         for op, left, right in zip(n.ops, sides, sides[1:]):
-            parts.append(self.compared(type(op), left, right, place, n))
-        if len(parts) > 1 and any(changes(self.expr(s, place)) for s in sides[1:-1]
-                                  if not listed(s) and not self.list_name(s, place)):
-            refuse(n, "Store the middle value first", "Between")
+            read = self.sometimes if parts else lambda f, *args: f(*args)
+            parts.append(read(self.compared, type(op), left, right, place, n))
         out = parts[0]
         for p in parts[1:]:
             out = node("and", out, p)
@@ -1590,7 +1649,11 @@ class Reader:
             if isinstance(value, dict) and value["op"] not in ("variable", "item"):
                 return node("contains", value, self.constant_list(right)) if all(
                     self.plain(x) for x in right.elts) else refuse(n, "Store the value first", "ListUse", name="in")
-            return self.any_of([node("equal", value, self.expr(x, place)) for x in right.elts])
+            first, *rest = right.elts
+            others = [self.expr(x, place) for x in rest]
+            if any(map(changes, others)):       # Python works out every item, also after it found the value
+                self.store_first()
+            return self.any_of([node("equal", value, x) for x in (self.expr(first, place), *others)])
         if self.is_text(right):
             refuse(n, "The EV3 cannot take text apart", "TextPart")
         refuse(n, "Use in with a list", "ListUse", name="in")
@@ -1751,6 +1814,10 @@ class Reader:
         if name in ("int", "float") and self.yes_no(first) and first is not None:
             value = self.arithmetic(first, place)
             return node("trunc", value) if isinstance(value, dict) else value
+        if name == "bool" and len(args) == 1 and not n.keywords:
+            value = self.truth(first, place)
+            sure = isinstance(value, bool) or isinstance(value, dict) and OPERATIONS[value["op"]]["kind"] == "bool"
+            return value if sure else node("not", node("not", value))
         values = self.arguments(n, place, *((2,) if name == "pow" else (1,)))
         if name in ("int", "float", "abs") and self.is_text(first) and not isinstance(first, ast.Constant):
             refuse(n, "Text cannot become a number on the EV3", "ConvertText")
@@ -1759,10 +1826,6 @@ class Reader:
             return self.power(*values)
         if name == "abs":
             return node("math", "abs", value)
-        if name == "bool":
-            value = self.truth(first, place)
-            sure = isinstance(value, bool) or isinstance(value, dict) and OPERATIONS[value["op"]]["kind"] == "bool"
-            return value if sure else node("not", node("not", value))
         if isinstance(value, str):
             try:
                 return int(value) if name == "int" else float(value)
@@ -1955,6 +2018,8 @@ class Reader:
             name = self.list_name(n, place)     # robot.append(5, scores) means the list itself
             if name:
                 return name
+        elif key == "condition":
+            return self.condition(n, place)
         elif not isinstance(default, list) and key in ("text", "a", "b"):
             return self.written(n, place)
         elif isinstance(default, list):

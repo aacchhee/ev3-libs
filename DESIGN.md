@@ -175,6 +175,12 @@ that is read before its first value is 0, no or the text "0". One that
 never gets a value is refused by both. `x += y` is Python's: text gets
 longer, and the old value is read before `y` is worked out.
 
+In typed text `a or b` and `a and b` give one of the two values, as in
+Python. In a condition, and inside `bool()`, they give yes or no. A function
+that does more than give a value runs as often as in Python and in the same
+order. Where the lesson would need another order, the
+[reader](ev3libs/reader.py) asks for a line of its own for the value.
+
 ## Moves with their own stop condition
 
 Brick Studio lessons have two moves that hold the condition that ends them.

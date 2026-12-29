@@ -603,11 +603,15 @@ class Compiler:
             t.label(done)
         return self.checked(out) if op == "total" else out
 
+    def unused(self, v, env):
+        """Nobody needs this value, but working it out can fail or run a function."""
+        if isinstance(v, dict):
+            if self.kinds.of(v, env.kinds) == "t":
+                self.text(v, env)
+            else:
+                self.number(v, env, logical=True)
+
     def contains(self, value, name, env, yes, no):
-        t = self.t
-        kind = self.lists[name][0]
-        if (self.kinds.of(value, env.kinds) == "t") != (kind == "t"):
-            return self.goto(no)
         with self.scratch():
             self.jump(ev.opJr_GtF, yes, self.search("contains", value, name, env), real(0))
         self.goto(no)
@@ -617,8 +621,11 @@ class Compiler:
         t, out = self.t, self.number_slot(0)
         kind = self.lists[name][0]
         if (self.kinds.of(value, env.kinds) == "t") != (kind == "t"):
+            self.unused(value, env)
             if op == "find":
-                raise Unsupported("A number never equals text")
+                if self.kinds.lists.get(name):
+                    raise Unsupported("A number never equals text")
+                self.goto(self.fault(Result.ITEM))      # nothing ever fills this list
             return out
         with self.scratch():
             x, i = self.element(name, value, env), t.take(4)
@@ -1731,6 +1738,8 @@ class Compiler:
             return self.control(b, env, end)
         if op in ("drive_until", "motor_until"):
             return self.move_until(op, a, env)
+        if op not in TESTS and op != "call":
+            a, env = self.in_order(a, env)
         if OPERATIONS[op].get("family") == "motor":
             return self.motor_block(op, a, env)
         if OPERATIONS[op].get("family") == "movement":
@@ -1758,10 +1767,8 @@ class Compiler:
                     t.emit(ev.opStrings, ev.DUPLICATE, self.text(a[0], env), env.answer.code)
                 else:
                     t.emit(ev.opMoveF_F, real(self.number(a[0], env, logical=True)), env.answer.code)
-            elif op == "return" and isinstance(a[0], dict):
-                # Nobody uses the answer here, but working it out can fail or run another function.
-                (self.text if self.kinds.of(a[0], env.kinds) == "t" else
-                 lambda v, e: self.number(v, e, logical=True))(a[0], env)
+            elif op == "return":
+                self.unused(a[0], env)
             self.goto(env.leave)
         elif op in ("broadcast", "broadcast_wait"):
             self.broadcast(op, a[0], env)
@@ -1930,6 +1937,29 @@ class Compiler:
                         ["move"] if b["op"] == "move_speed" else self.known_speeds):
                     self.known_speeds[key] = None
 
+    def in_order(self, inputs, env):
+        """Functions in two inputs of a step run from left to right, whatever the step needs first."""
+        found = [i for i, v in enumerate(inputs) if isinstance(v, dict)]
+        if len(found) < 2 or not any(v["op"] == "result" for v in every([inputs[i] for i in found], values=True)):
+            return inputs, env
+        env = replace(env, values=dict(env.values), kinds=dict(env.kinds))
+        inputs = list(inputs)
+        for i in found:
+            name = f"input {i}"     # a student's name has no space
+            env.kinds[name], env.values[name] = self.stored(self.kinds.of(inputs[i], env.kinds), inputs[i], env)
+            inputs[i] = dict(op="variable", args=[name])
+        return inputs, env
+
+    def stored(self, kind, v, env):
+        """Work out a value and keep it for the rest of the step."""
+        kind = kind or "n"
+        if kind == "t":
+            place = self.t.take(4, WORDS)
+            self.t.emit(ev.opStrings, ev.DUPLICATE, self.text(v, env), place)
+        else:
+            place = self.number_slot(self.number(v, env, logical=True))
+        return kind, Value(kind, place)
+
     def invoke(self, v, env):
         """Work through a function in the middle of a calculation and return its answer."""
         kind = self.kinds.of(v, env.kinds) or "n"
@@ -1946,12 +1976,7 @@ class Compiler:
         kinds = self.kinds.call(b, env.kinds, env.path)
         inner = Scope({}, kinds, (*env.path, b["args"][0]), leave=self.label(), answer=answer, end=end)
         for name, v in zip(names, values):
-            if (kinds[name] or "n") == "t":
-                place = self.t.take(4, WORDS)
-                self.t.emit(ev.opStrings, ev.DUPLICATE, self.text(v, env), place)
-            else:
-                place = self.number_slot(self.number(v, env, logical=True))
-            inner.values[name] = Value(kinds[name] or "n", place)
+            inner.values[name] = self.stored(kinds[name], v, env)[1]
         self.nested(body, inner, end)
         self.t.label(inner.leave)
 
