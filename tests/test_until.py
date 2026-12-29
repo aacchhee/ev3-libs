@@ -12,7 +12,7 @@ from ev3libs.native import NativeLesson
 from rbf import IMAGE, THREAD
 
 TOUCH, COLOR, LARGE_MOTOR = 16, 29, 7
-MOVES = {ev.opMove8_8: "bb", ev.opMove32_32: "ii", ev.opMove32_F: "if", ev.opMoveF_32: "fi", ev.opMoveF_F: "ff"}
+MOVES = {ev.opMove8_8: "bb", ev.opMove16_16: "hh", ev.opMove32_32: "ii", ev.opMove32_F: "if", ev.opMoveF_32: "fi", ev.opMoveF_F: "ff"}
 SUMS = {op: (kind, f) for names, kind in (("8", "b"), ("32", "i"), ("F", "f"))
         for name, f in (("Add", operator.add), ("Sub", operator.sub), ("Mul", operator.mul), ("Div", operator.truediv))
         if (op := getattr(ev, f"op{name}{names}", None))}
@@ -222,6 +222,12 @@ class Until(unittest.TestCase):
         source = ("def go(speed, side):\n    robot.drive_until(robot.pressed(1), side, speed)\n"
                   "with robot.start():\n    go(30, 0)")
         self.assertEqual(run(source, lambda ms: ms >= 100)[0], (0, "drive", 6, 30, 0))
+
+    def test_a_fault_in_an_unused_answer_ends_the_lesson(self):
+        source = "def f():\n    return 1 / z\nz = {}\nf()\nrobot.motor_until('A', robot.pressed(1), 30)"
+        for z, moves in ((1, 1), (0, 0)):
+            sent = run(source.format(z), lambda ms: ms > 100)
+            self.assertEqual(sum(what == "run" for _, what, *_ in sent), moves)
 
 
 if __name__ == "__main__":

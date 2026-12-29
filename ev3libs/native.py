@@ -248,11 +248,6 @@ class Kinds:
                 raise
 
 
-def calls(v):
-    """Does this value call one of the program's own functions?"""
-    return isinstance(v, dict) and (v["op"] == "result" or any(map(calls, v["args"])))
-
-
 @dataclass
 class Facts:
     """What one pass over the program learns and the next one uses."""
@@ -1758,7 +1753,8 @@ class Compiler:
                     t.emit(ev.opStrings, ev.DUPLICATE, self.text(a[0], env), env.answer.code)
                 else:
                     t.emit(ev.opMoveF_F, real(self.number(a[0], env, logical=True)), env.answer.code)
-            elif op == "return" and calls(a[0]):
+            elif op == "return" and isinstance(a[0], dict):
+                # Nobody uses the answer here, but working it out can fail or run another function.
                 (self.text if self.kinds.of(a[0], env.kinds) == "t" else
                  lambda v, e: self.number(v, e, logical=True))(a[0], env)
             self.goto(env.leave)

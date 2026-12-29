@@ -32,7 +32,9 @@ SOUNDS = {"chime": (660, .35), "click": (900, .06), "alert": (330, .45), "pop": 
 
 
 def number(value, lo=-1e9, hi=1e9):
-    if type(value) not in (float, int) or not lo <= value <= hi:
+    if type(value) not in (float, int):
+        raise ValueError("Use a number here, not " + ("text" if isinstance(value, str) else "a yes/no value"))
+    if not lo <= value <= hi:
         raise ValueError(f"Choose a number from {lo} to {hi}")
     return value
 
@@ -198,6 +200,16 @@ class Machine:
         self.functions = {s["args"][0]: s for s in program if s["op"] == "define"}
         self.finished = False
         self.calling = {}
+        self.numeric = self.numbers()
+
+    def numbers(self):
+        """The variables and lists that hold numbers on the brick. True is stored there as 1."""
+        from .native import Kinds
+        try:
+            kinds = Kinds(self.program)
+        except ValueError:      # Check explains why this lesson does not fit the brick.
+            return set(), set()
+        return [{name for name, kind in table.items() if kind == "n"} for table in (kinds.variables, kinds.lists)]
 
     def evaluate(self, v, env, depth):
         """A value that may call the program's own functions, which can take time."""
@@ -449,6 +461,8 @@ class Machine:
         if op in ("set", "change"):
             name, val = a
             dst = env if name in env else self.variables
+            if isinstance(val, bool) and (op == "change" or dst is self.variables and name in self.numeric[0]):
+                val = int(val)
             if op == "change" and type(dst.get(name, 0)) in (int, float):
                 val = number(dst.get(name, 0) + number(val))
             dst[name] = val
@@ -462,6 +476,8 @@ class Machine:
             items = self.lists.setdefault(name, [])
             if op in ("append", "insert", "replace") and not isinstance(a[-1] if op == "replace" else a[0], (str, int, float)):
                 raise ValueError("Store numbers or text in lists")
+            if name in self.numeric[1]:
+                a = [int(x) if isinstance(x, bool) else x for x in a]
             if op == "append":
                 items.append(a[0])
             elif op == "insert":

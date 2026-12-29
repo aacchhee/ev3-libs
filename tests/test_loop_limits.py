@@ -220,3 +220,22 @@ class PythonLoops(TestCase):
                                     "robot.write(sum(s) * 100 + max(s) * 10 + min(s), 1)"))
         self.assertEqual([e[2] for e in lesson.simulate()["events"] if e[1] == "write"], [210])
         self.assertTrue(lesson.robot().compile())
+
+    def test_yes_counts_as_one_where_the_brick_stores_numbers(self):
+        for source, shown in (("s = [3, True, 2]\nrobot.write(max(s[1], 0) + int(s[1]) + s[1], 1)", 3),
+                              ("s = [3, True, 2]\ns.sort()\nrobot.write(s[0], 1)", 1),
+                              ("x = 5\nx = 2 > 1\nrobot.write(x + 1, 1)", 2),
+                              ("x = 5\nx += 2 > 1\nrobot.write(x, 1)", 6)):
+            with self.subTest(source):
+                lesson = Lesson(from_python(source))
+                self.assertEqual([e[2] for e in lesson.simulate()["events"] if e[1] == "write"], [shown])
+                self.assertTrue(lesson.robot().compile())
+
+    def test_a_value_that_is_no_number_is_named(self):
+        for value, kind in (("a", "text"), (dict(op="greater", args=[2, 1]), "yes/no")):
+            with self.subTest(value):
+                step = dict(op="write", args=[dict(op="most", args=[value, 2]), 1])
+                lesson = Lesson([dict(op="start", args=[], body=[step])])
+                for run in (lesson.simulate, lambda: lesson.robot().compile()):
+                    with self.assertRaisesRegex(ValueError, "Use a number here, not .*" + kind):
+                        run()
