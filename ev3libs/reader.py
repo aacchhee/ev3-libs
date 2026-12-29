@@ -286,12 +286,12 @@ class Reader:
         """Find the names of lists and of text, so that + and len() can mean the right thing."""
         for n in ast.walk(tree):
             if isinstance(n, ast.Assign) and (listed(n.value) or self.own_call(n.value, "list")):
-                self.lists.update(t.id for t in n.targets if isinstance(t, ast.Name))
+                self.lists.update(self.key(t) for t in n.targets if isinstance(t, ast.Name))
             if isinstance(n, ast.Assign) and isinstance(n.value, ast.Tuple) and isinstance(n.targets[0], ast.Tuple):
-                self.lists.update(t.id for t, v in zip(n.targets[0].elts, n.value.elts)
+                self.lists.update(self.key(t) for t, v in zip(n.targets[0].elts, n.value.elts)
                                   if isinstance(t, ast.Name) and listed(v))
             if isinstance(n, ast.AnnAssign) and n.value and listed(n.value) and isinstance(n.target, ast.Name):
-                self.lists.add(n.target.id)
+                self.lists.add(self.key(n.target))
             elif (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in LIST_OPERATIONS
                   and isinstance(n.func.value, ast.Name) and n.func.value.id == "robot"):
                 name = n.args[list(ROBOT_CALLS[n.func.attr]["args"]).index("name")] if len(n.args) == len(
@@ -302,7 +302,7 @@ class Reader:
             before = len(self.texts), len(self.lists)
             for n in ast.walk(tree):
                 if isinstance(n, ast.Assign) and self.joined(n.value):
-                    self.lists.update(t.id for t in n.targets if isinstance(t, ast.Name))
+                    self.lists.update(self.key(t) for t in n.targets if isinstance(t, ast.Name))
                 if isinstance(n, ast.Assign) and self.is_text(n.value):
                     self.texts.update(self.key(t) for t in n.targets if isinstance(t, ast.Name))
             if before == (len(self.texts), len(self.lists)):
@@ -311,7 +311,7 @@ class Reader:
     def joined(self, n):
         """first + second with two lists."""
         return isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add) and all(
-            isinstance(x, ast.Name) and x.id in self.lists or self.joined(x) for x in (n.left, n.right))
+            isinstance(x, ast.Name) and self.key(x) in self.lists or self.joined(x) for x in (n.left, n.right))
 
     def is_text(self, n):
         if isinstance(n, ast.Constant):
@@ -424,7 +424,7 @@ class Reader:
         if key not in self.variants:
             self.variants[key] = self.fresh(f"{fn.name[:14]}_{name[:13]}")
             self.made.discard(self.variants[key])
-            if name in self.lists:
+            if key in self.lists:
                 self.lists.add(self.variants[key])
         return self.variants[key]
 
@@ -801,8 +801,8 @@ class Reader:
         if not isinstance(n, ast.Name):
             return None
         name = place.renamed.get(n.id, n.id)
-        return place.lists.get(n.id) or (name if name in self.lists and n.id not in (
-            self.inputs(place.function) if place.function else ()) else None)
+        return place.lists.get(n.id) or (name if self.key(n) in self.lists or name != n.id and name in self.lists
+                                         else None)
 
     def constant_list(self, n):
         """A list written directly into an expression. It never changes, so fill it once."""
@@ -1244,6 +1244,8 @@ class Reader:
                 return self.extra(n, place) or [self.robot(n, {"action"}, place)]
             if isinstance(f, ast.Attribute) and self.list_name(f.value, place):
                 return self.method(n, place)
+            if isinstance(f, ast.Name) and self.key(f) in self.assigned:
+                refuse(n, f"{f.id} is not a function", "NotFunction", name=f.id)
             if isinstance(f, ast.Name) and f.id in self.functions:
                 return [self.apply(n, place, False)]
             if isinstance(f, ast.Name) and f.id == "print":
@@ -1869,9 +1871,30 @@ class Reader:
             return tests[0] if len(tests) == 1 else self.any_of(tests)
         if isinstance(right, ast.Call) and isinstance(right.func, ast.Name) and right.func.id == "range" and (
                 len(right.args) in (1, 2)):
-            value = self.once(value, "kept")
-            low, high = (0, *[self.expr(a, place) for a in right.args])[-2:]
-            return node("and", node("not", node("less", value, low)), node("less", value, high))
+            # Both bounds are eager in Python. Never hide the second behind a short circuit.
+            if right.keywords:
+                refuse(right, "Use whole number limits for the range", "RangeBounds")
+            bounds = [0]
+            for arg in right.args:
+                if isinstance(arg, ast.Name) and self.lowest(arg) is not None:
+                    bounds.append(self.expr(arg, place))
+                elif self.plain(arg) and type(limit := self.expr(arg, place)) in (int, bool):
+                    bounds.append(int(limit))
+                else:
+                    refuse(right, "Use whole number limits for the range", "RangeBounds")
+            low, high = bounds[-2:]
+            if not isinstance(value, dict):
+                if not isinstance(low, dict) and not isinstance(high, dict):
+                    return value in range(low, high)
+                if isinstance(value, str) or int(value) != value:
+                    return False
+                value = int(value)
+            elif value["op"] != "variable":
+                self.store_first()
+            inside = node("and", node("not", node("less", value, low)), node("less", value, high))
+            if isinstance(value, dict):
+                inside = node("and", node("equal", value, node("trunc", value)), inside)
+            return inside
         if name is None and listed(right) and not isinstance(right, (ast.List, ast.Tuple)):
             name = self.named(right, place)
         if name:
@@ -1880,11 +1903,10 @@ class Reader:
             if isinstance(value, dict) and value["op"] not in ("variable", "item"):
                 return node("contains", value, self.constant_list(right)) if all(
                     self.plain(x) for x in right.elts) else refuse(n, "Store the value first", "ListUse", name="in")
-            first, *rest = right.elts
-            others = [self.expr(x, place) for x in rest]
-            if any(map(changes, others)):       # Python works out every item, also after it found the value
+            # Even a list access or a division can fail after an earlier item matched.
+            if not all(self.plain(x) or isinstance(x, ast.Name) for x in right.elts[1:]):
                 self.store_first()
-            return self.any_of([node("equal", value, x) for x in (self.expr(first, place), *others)])
+            return self.any_of([node("equal", value, self.expr(x, place)) for x in right.elts])
         if self.is_text(right):
             refuse(n, "The EV3 cannot take text apart", "TextPart")
         refuse(n, "Use in with a list", "ListUse", name="in")
@@ -1980,6 +2002,8 @@ class Reader:
             self.stranger(f)
         if not isinstance(f, ast.Name):
             refuse(n, "Call a function by its name", "Unknown", name=ast.unparse(f)[:40], owner=None)
+        if self.key(f) in self.assigned:
+            refuse(n, f"{f.id} is not a function", "NotFunction", name=f.id)
         if f.id in self.functions:
             return self.apply(n, place, True)
         if f.id in BUILTINS:
@@ -2016,6 +2040,8 @@ class Reader:
             if isinstance(first, (ast.List, ast.Tuple)) and first.elts:
                 args = first.elts
                 if name == "len":
+                    if not all(map(self.plain, args)):
+                        refuse(n, "Give len a list with a name", "NameList")
                     return len(args)
             else:
                 refuse(n, f"Give {name} a list with a name", "ListUse", name=name)
@@ -2041,12 +2067,14 @@ class Reader:
                     refuse(n, "Use up to 6 decimals", "Format", name="round")
                 return node("divide", node("round", node("multiply", value, 10 ** places[0])), 10 ** places[0])
             return node("round", value)
+        if name in ("int", "float") and (len(args) != 1 or n.keywords):
+            refuse(n, f"Check the inputs for {name}", "Inputs", name=name)
         if name == "float" and first is not None and isinstance(first, ast.Constant) and isinstance(
                 first.value, str) and first.value.strip("+-").lower() in ("inf", "infinity"):
             return -LARGEST if first.value.startswith("-") else LARGEST
         if name in ("int", "float") and self.yes_no(first) and first is not None:
             value = self.arithmetic(first, place)
-            return node("trunc", value) if isinstance(value, dict) else value
+            return node("trunc", value) if name == "int" or isinstance(value, dict) else value
         if name == "bool" and len(args) == 1 and not n.keywords:
             value = self.truth(first, place)
             sure = isinstance(value, bool) or isinstance(value, dict) and OPERATIONS[value["op"]]["kind"] == "bool"
@@ -2065,10 +2093,8 @@ class Reader:
             except ValueError:
                 refuse(n, "This text is not a number", "NotNumber")
         if name == "int":
-            if type(value) is int:
-                return value
-            whole = isinstance(value, dict) and value["op"] in ("round", "random", "length", "size", "trunc")
-            return value if whole else node("trunc", value)
+            # Keep the operation when editing its input later, even for int(1).
+            return node("trunc", value)
         return value if fixed(value) else node("plus", value, 0)      # float
 
     def imported_call(self, n, found, place):
@@ -2256,6 +2282,18 @@ class Reader:
                 return name
         elif key == "condition":
             return self.condition(n, place)
+        elif op in ("drive_until", "motor_until") and not isinstance(default, list):
+            # These inputs run only after a false stop test, and again on each poll.
+            # A preparation step outside the loop would run too soon and only once.
+            outside, self.before = self.before, None
+            try:
+                return self.expr(n, place)
+            except Refusal as error:
+                if error.code == "StoreFirst":
+                    refuse(n, "Use one function call or a simple value for this move", "UntilInput")
+                raise
+            finally:
+                self.before = outside
         elif not isinstance(default, list) and key in ("text", "a", "b"):
             return self.written(n, place)
         elif isinstance(default, list):

@@ -1983,17 +1983,19 @@ class Compiler:
     def broadcast(self, op, message, env):
         """Start the receivers again, even those still busy with an earlier message."""
         t, own, started = self.t, None, []
+        kind = self.kinds.of(message, env.kinds)
+        sent = self.text(message, env)  # Evaluate once even with no matching receiver.
         for s in self.stacks:
             if s["op"] != "receive":
                 continue
             heard, after = self.label(), self.label()
             # The message to listen for belongs to the other stack, so inputs here do not count.
-            pairs = (message, env), (s["args"][0], Scope({}, {}, ()))
-            if len({self.kinds.of(v, scope.kinds) for v, scope in pairs}) == 2:
+            listener = s["args"][0]
+            if kind != self.kinds.of(listener, {}):
                 continue
             with self.scratch():
                 same = t.take(1)
-                t.emit(ev.opStrings, ev.COMPARE, *(self.text(v, scope) for v, scope in pairs), same)
+                t.emit(ev.opStrings, ev.COMPARE, sent, self.text(listener, Scope({}, {}, ())), same)
                 self.jump(ev.opJr_False, after, same)
             t.label(heard)
             if s is self.hat:
@@ -2034,16 +2036,16 @@ class Compiler:
             self.goto(waiting)
             t.label(done)
 
-    def setting(self, key, place, v, env):
-        x = self.between(v, env, -100, 100, "speed must be from -100 to 100")
+    def setting(self, key, place, x):
         self.known_speeds[key] = x if not isinstance(x, bytes) and not self.many else None
         self.t.emit(ev.opMoveF_F, real(x), place)
 
     def motor_block(self, op, a, env):
         t, ports = self.t, a[0]
         if op == "motor_speed":
+            speed = self.between(a[1], env, -100, 100, "speed must be from -100 to 100")
             for p in ports:
-                self.setting(p, self.speeds[p], a[1], env)
+                self.setting(p, self.speeds[p], speed)
         elif op == "motor_brake":
             for p in ports:
                 t.emit(ev.opMove8_8, int(a[1] != "float"), self.brakes[p])
@@ -2072,7 +2074,8 @@ class Compiler:
                 raise Unsupported("Choose different left and right motors")
             t.emit(ev.opMove8_8, self.pairs.index("".join(a)), self.pair)
         elif op == "move_speed":
-            self.setting("move", self.move_speed, a[0], env)
+            self.setting("move", self.move_speed,
+                         self.between(a[0], env, -100, 100, "speed must be from -100 to 100"))
         elif op == "move_brake":
             self.each_pair(lambda pair: [t.emit(ev.opMove8_8, int(a[0] != "float"), self.brakes[p])
                                          for p in pair])

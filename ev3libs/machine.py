@@ -5,7 +5,7 @@ import operator
 import random
 
 from .operations import NUMBERS, OPERATIONS
-from .language import parameters, validate
+from .language import every, parameters, validate
 from .loops import CALCULATES, pace
 from .wording import TEXT_LIMIT, ascii_text, number_text
 
@@ -229,6 +229,31 @@ class Machine:
         except ValueError:      # Check explains why this lesson does not fit the brick.
             self.kinds = None
 
+        if self.kinds:
+            self.check_names()
+
+    def check_names(self):
+        """Check both branches, including the bodies of functions the lesson calls."""
+        pending = [s for s in self.program if s["op"] != "define"]
+        seen = set()
+        while pending:
+            stack = pending.pop()
+            inputs = parameters(stack["args"][1]) if stack["op"] == "define" else ()
+            for b in every([stack]):
+                if OPERATIONS[b["op"]]["kind"] not in ("value", "bool"):
+                    statement = b
+                if b["op"] == "variable":
+                    name = b["args"][0]
+                    if name not in inputs and name not in self.kinds.variables:
+                        error = ValueError(f"assign {name} before using it")
+                        error.block = statement
+                        raise error
+                if b["op"] in ("call", "result"):
+                    name = b["args"][0]
+                    if name in self.functions and name not in seen:
+                        seen.add(name)
+                        pending.append(self.functions[name])
+
     def kind(self, name, env):
         """What the brick keeps in a variable: numbers (n), yes/no (b) or text (t)."""
         if name in env:
@@ -398,6 +423,8 @@ class Machine:
             val = max(0, min(100, math.floor((val - lo) * 100 / (hi - lo) + .5)))
         if kind == "distance":
             val /= {"cm": 10, "mm": 1, "inches": 25.4}[a[-1]]
+        if op.endswith("_is"):
+            number(a[2])
         if kind == "angle":
             val -= self.zeros.get(p, 0)
             if op == "angle_is" and a[1] == "changed by":

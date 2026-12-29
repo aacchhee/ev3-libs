@@ -190,7 +190,15 @@ line and asks for a line of its own for the value. It also refuses a line
 whose later steps would read what its earlier steps have changed.
 
 A name in a function is not the same thing as that name outside. The reader
-keeps them apart when it decides whether a value is text or a number.
+keeps them apart when it decides whether a value is text, a list or a number.
+A local input or variable called `max`, for example, hides the Python function
+of that name.
+
+Give a list a name before using `len` or `in` if building it needs calls
+or item lookups. Even after a match, Python evaluates the remaining items.
+For `in range(...)`, use whole number limits. A fraction such as 1.5 is
+never a member. The reader asks for simpler inputs when it cannot establish
+the limits or preserve evaluation order.
 
 ## Moves with their own stop condition
 
@@ -206,6 +214,9 @@ both support them.
 - The condition is tested first. If it is already true, no motor starts and
   the command only sends a stop. After that the brick tests it about every
   10 ms, and the simulator every 20 ms. A shorter touch can be missed.
+- A speed or steering expression that needs a separate preparation step is
+  refused. Keep the calculation inside a function and call it directly
+  so it runs only after a false stop test.
 - Steering and speed are read again after each test. They go from -100 to
   100. A fixed value outside is refused before the start, a calculated one
   stops the lesson. A new motor command is sent only when the whole speed

@@ -79,6 +79,12 @@ def run(source, touch, light=lambda ms: 0, limit=5000):
                       else bool(read("b")) == (op == ev.opJr_True))
             step = read("i")
             pc += step if go else 0
+        elif op == ev.opStrings:
+            # A constant message is copied into a function return slot. There is no listener.
+            if read("b") != ev.DUPLICATE[0] or image[pc] != 0x80:
+                raise AssertionError("expected a literal string")
+            pc = image.index(0, pc + 1) + 1
+            place()
         elif op == ev.opMath:
             what, value = read("b"), read("f")
             write("f", {3: math.floor, 4: math.ceil, 6: abs,
@@ -125,6 +131,19 @@ class Until(unittest.TestCase):
 
     def simulate(self, source, inputs, seconds=5):
         return Lesson.from_python(source).simulate(inputs, seconds)
+
+    def test_message_runs_even_without_receivers(self):
+        for action in ("broadcast", "broadcast_wait"):
+            source = ("def message():\n    robot.motor_stop('A')\n    return 'done'\n"
+                      f"robot.motor_start_at('A', 25)\nrobot.{action}(message())\nrobot.wait(1)")
+            self.assertEqual(run(source, lambda _: 0), [(0, "run", 1, 25), (0, "stop", 1)])
+            self.assertEqual(self.simulate(source, {})["events"][1][:3], [0, "stop", "A"])
+
+    def test_one_speed_for_multiple_motors(self):
+        source = ("def speed():\n    robot.motor_at('D', 1, 'seconds', 20)\n    return 20\n"
+                  "robot.motor_speed('AB', speed())")
+        self.assertEqual(run(source, lambda _: 0), [(0, "run", 8, 20)])
+        self.assertEqual(self.simulate(source, {})["seconds"], 1)
 
     def test_simulator_starts_once_and_stops(self):
         result = self.simulate("robot.drive_until(robot.pressed(1), 0, 30)\nrobot.beep(523, 0.1)", self.PRESSED)
