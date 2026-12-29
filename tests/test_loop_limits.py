@@ -214,3 +214,129 @@ class PythonLoops(TestCase):
         self.assertEqual(Lesson(from_python(count)).simulate()["seconds"], 0)
         watch = "n = 0\nwhile robot.timer() < 1:\n    n += 1\n"
         self.assertEqual(Lesson(from_python(watch)).simulate()["variables"]["n"], 50)
+
+    def test_yes_and_no_in_a_list_add_up_as_one_and_zero(self):
+        lesson = Lesson(from_python("s = []\ns.append(robot.pressed(1))\ns.append(1 > 0)\ns.append(True)\n"
+                                    "robot.write(sum(s) * 100 + max(s) * 10 + min(s), 1)"))
+        self.assertEqual([e[2] for e in lesson.simulate()["events"] if e[1] == "write"], [210])
+        self.assertTrue(lesson.robot().compile())
+
+    def test_yes_counts_as_one_where_the_brick_stores_numbers(self):
+        for source, shown in (("s = [3, True, 2]\nrobot.write(max(s[1], 0) + int(s[1]) + s[1], 1)", 3),
+                              ("s = [3, True, 2]\ns.sort()\nrobot.write(s[0], 1)", 1),
+                              ("x = 5\nx = 2 > 1\nrobot.write(x + 1, 1)", 2),
+                              ("x = 5\nx += 2 > 1\nrobot.write(x, 1)", 6)):
+            with self.subTest(source):
+                lesson = Lesson(from_python(source))
+                self.assertEqual([e[2] for e in lesson.simulate()["events"] if e[1] == "write"], [shown])
+                self.assertTrue(lesson.robot().compile())
+
+    def test_the_simulator_stores_what_the_brick_stores(self):
+        yes, touch = dict(op="greater", args=[2, 1]), "robot.pressed(1)"
+        for source, shown in ((f"s = []\ns.append({touch})\ns.append(1 > 2)\ns.sort()\nrobot.write(s[0], 1)", False),
+                              (f"robot.write(x, 1)\nx = {touch}", False),
+                              ("robot.write(x, 1)\nx = 'a'", "0"),
+                              (f"def f(a):\n    robot.write(a, 1)\n    a = 5\nf({touch})", 1),
+                              (f"def f(a):\n    if a > 1:\n        return {touch}\n    return 7\nrobot.write(f(2), 1)", 1),
+                              (f"robot.write({touch} if robot.timer() < 9 else 5, 1)", 1),
+                              (f"x = 5\nb = {touch}\nx += b\nrobot.write(x + b, 1)", 7),
+                              ("def f(t):\n    t += 'b'\n    robot.write(t, 1)\nf('a')", "ab"),
+                              ("def f():\n    global a\n    a = 10\n    return 1\na = 3\na += f()\nrobot.write(a, 1)", 4)):
+            with self.subTest(source):
+                lesson = Lesson(from_python(source))
+                value = next(e[2] for e in lesson.simulate(dict(touch1=1))["events"] if e[1] == "write")
+                self.assertEqual((type(value), value), (type(shown), shown))
+                self.assertTrue(lesson.robot().compile())
+        # A step from the blocks adds yes as 1 too, and Python can be written back from it.
+        self.assertEqual(from_python("x += 2 > 1")[0]["body"], [dict(op="change", args=["x", yes])])
+
+    def test_a_variable_without_any_value_is_named_by_both(self):
+        lesson = Lesson(from_python("robot.write(x, 1)"))
+        for run in (lesson.simulate, lambda: lesson.robot().compile()):
+            with self.assertRaisesRegex(ValueError, "assign x before using it"):
+                run()
+
+    def test_an_emptied_list_does_not_change_the_wheels(self):
+        source = "robot.wheels('A', 'D')\nrobot.drive(1, speed=20)\n"
+        for first in ("", "robot.delete_all('s')\n"):
+            robot = Lesson(from_python(first + source + "robot.write(robot.size('s'), 1)")).robot()
+            robot.compile()
+            self.assertEqual(robot.motor_mask, 9)
+
+    def test_two_spellings_of_a_letter_are_one_name(self):
+        program = from_python("Za\u0308hler = [1, 2]\nrobot.write(robot.size('Za\u0308hler'), 1)")
+        self.assertEqual([e[2] for e in Lesson(program).simulate()["events"] if e[1] == "write"], [2])
+
+    def test_a_value_that_is_no_number_is_named(self):
+        yes = dict(op="greater", args=[2, 1])
+        for step, kind in ((dict(op="write", args=[dict(op="most", args=["a", 2]), 1]), "text"),
+                           (dict(op="wait", args=[yes]), "yes/no")):
+            with self.subTest(step):
+                lesson = Lesson([dict(op="start", args=[], body=[step])])
+                for run in (lesson.simulate, lambda: lesson.robot().compile()):
+                    with self.assertRaisesRegex(ValueError, "Use a number here, not .*" + kind):
+                        run()
+
+    def written(self, source):
+        lesson = Lesson(from_python(source))
+        self.assertTrue(lesson.robot().compile())
+        return [e[2] for e in lesson.simulate()["events"] if e[1] == "write"]
+
+    def test_and_or_give_one_of_the_two_values(self):
+        for value, shown in (("1 + (a or b)", 6), ("max(a or b, 3)", 5), ("(a and 7) * 2", 14), ("-(a or b)", -5),
+                             ("(a or b) > 3", True), ("(a or b) == 5", True), ("s.index(b or 4)", 1), ("int(a or b)", 5),
+                             ("bool(a or b)", True), ("abs(b or -4)", 4)):
+            with self.subTest(value):
+                self.assertEqual(self.written(f"a = 5\nb = 0\ns = [3, 4]\nrobot.write({value}, 1)"), [shown])
+        self.assertEqual(self.written("a = 5\nb = 0\nn = 10\nn += a or b\nrobot.write(n, 1)"), [15])
+        self.assertEqual(self.written("a = 5\nb = 0\ns = []\ns.append(a or b)\nrobot.write(s[0], 1)"), [5])
+
+    def test_a_function_runs_as_often_as_in_python_and_in_the_same_order(self):
+        look = "def look(n):\n    robot.write(n, 9)\n    return n\nx = 0\n"
+        for line, shown in (("x = bool(look(2) or x)", [2]), ("x = bool(x or look(0))", [0]), ("x = look(0) or look(3)", [0, 3]),
+                            ("x = look(2) or look(3)", [2]), ("if not (look(0) or x):\n    robot.write('no', 1)", [0, "no"]),
+                            ("while not (look(4) or x):\n    x += 1", [4]), ("x = (look(2) or 1) + look(5)", [2, 5])):
+            with self.subTest(line):
+                self.assertEqual(self.written(look + line), shown)
+        # What would run too often, too early or without a reason is refused.
+        for line in ("x = x or look(0) or look(1)", "x = look(5) + (look(2) or 1)", "while (look(2) or 1) > x:\n    x += 1",
+                     "robot.wait_until((look(2) or 1) > 0)", "x = 0 < (look(2) or 1) < 5", "x = x in (1, look(2))",
+                     "s = [1, 2]\nx = x and s.pop()"):
+            with self.subTest(line), self.assertRaisesRegex(ValueError, "Store the .*value"):
+                from_python(look + line)
+
+    def test_a_value_is_read_before_a_function_changes_it(self):
+        start = ("def bump():\n    global x\n    x += 10\n    return x\nx = 1\ns = [3, 5]\n")
+        for line, shown in (("robot.write(x + bump(), 1)", 12), ("robot.write(bump() - x, 1)", 0), ("x += bump()\nrobot.write(x, 1)", 12),
+                            ("a, b = x, bump()\nrobot.write(a * 100 + b, 1)", 111), ("robot.write(s.pop() + len(s), 1)", 6),
+                            ("robot.write(1 if bump() > 5 else 2, 1)", 1)):
+            with self.subTest(line):
+                self.assertEqual(self.written(start + line), [shown])
+        for line in ("robot.write(x + (bump() or 1), 1)", "robot.write(len(s) + s.pop(), 1)", "s[bump() - 11] = x",
+                     "a, b = x, bump() or 1", "x += bump() or 1", "robot.write(bump() + s.pop(), 1)"):
+            with self.subTest(line), self.assertRaisesRegex(ValueError, "Store the value"):
+                from_python(start + line)
+
+    def test_functions_in_two_inputs_of_a_step_run_from_left_to_right(self):
+        both = "".join(f"def {n}():\n    robot.write('{n}', 9)\n    return {i}\ns = [3, 4]\n"
+                       for i, n in enumerate(("former", "latter"), 1))
+        for step in ("robot.write(former(), latter())", "robot.beep(former() * 440, latter())",
+                     "robot.replace(former(), 's', latter())", "robot.drive(former(), latter(), 'seconds', 20)"):
+            with self.subTest(step):
+                self.assertEqual(self.written(both + step)[:2], ["former", "latter"])
+                file = Lesson(from_python(both + step)).compile()
+                self.assertLess(file.index(b"former"), file.index(b"latter"))
+
+    def test_a_search_works_out_its_value_first(self):
+        say = "def say():\n    robot.write('spoken', 1)\n    return 'a'\n"
+        for line in ("robot.write(say() in s, 2)", "robot.write(s.count(say()), 2)"):
+            for start in ("s = []\n", "s = [1]\n"):
+                with self.subTest(start + line):
+                    self.assertEqual(self.written(say + start + line), ["spoken", 0])
+                    self.assertIn(b"spoken", Lesson(from_python(say + start + line)).compile())
+        lesson = Lesson(from_python("s = []\nrobot.write(s.index('x'), 1)"))
+        self.assertTrue(lesson.compile())
+        with self.assertRaisesRegex(ValueError, "not in the list"):
+            lesson.simulate()
+        with self.assertRaisesRegex(ValueError, "never equals text"):
+            Lesson(from_python("s = [1]\nrobot.write(s.index('x'), 1)")).compile()

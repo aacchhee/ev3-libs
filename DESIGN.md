@@ -164,6 +164,42 @@ destinations within the bounded repetitions. Timed drives contribute
 their rounded durations and measured drives contribute their full 10 s
 deadlines. Waits and fault handling affect the live deadline separately.
 
+## Values of Brick Studio lessons
+
+The brick gives each variable, list, input and answer of a function one
+kind: number, yes/no or text. The [simulator](ev3libs/machine.py) asks the
+[compiler](ev3libs/native.py) for these kinds and stores what the brick
+stores. Beside numbers, yes is 1 and no is 0. A calculation takes yes and
+no as 1 and 0 too, and a speed, a time or a distance does not. A variable
+that is read before its first value is 0, no or the text "0". One that
+never gets a value is refused by both. `x += y` is Python's: text gets
+longer, and the old value is read before `y` is worked out.
+
+In typed text `a or b` and `a and b` give one of the two values, as in
+Python. In a condition, and inside `bool()`, they give yes or no. A function
+that does more than give a value runs as often as in Python and in the same
+order.
+
+The [reader](ev3libs/reader.py) checks this with one rule for every line. It
+writes down what Python reads and which functions it runs, in Python's
+order, and the same for the steps of the lesson. A function counts with
+everything that it and the functions it calls can read or change: names,
+what stands in a list, and the robot. If anything that a function changes is
+read at another point, the reader does not try another way. It refuses the
+line and asks for a line of its own for the value. It also refuses a line
+whose later steps would read what its earlier steps have changed.
+
+A name in a function is not the same thing as that name outside. The reader
+keeps them apart when it decides whether a value is text, a list or a number.
+A local input or variable called `max`, for example, hides the Python function
+of that name.
+
+Give a list a name before using `len` or `in` if building it needs calls
+or item lookups. Even after a match, Python evaluates the remaining items.
+For `in range(...)`, use whole number limits. A fraction such as 1.5 is
+never a member. The reader asks for simpler inputs when it cannot establish
+the limits or preserve evaluation order.
+
 ## Moves with their own stop condition
 
 Brick Studio lessons have two moves that hold the condition that ends them.
@@ -178,23 +214,39 @@ both support them.
 - The condition is tested first. If it is already true, no motor starts and
   the command only sends a stop. After that the brick tests it about every
   10 ms, and the simulator every 20 ms. A shorter touch can be missed.
+- A speed or steering expression that needs a separate preparation step is
+  refused. Keep the calculation inside a function and call it directly
+  so it runs only after a false stop test.
 - Steering and speed are read again after each test. They go from -100 to
   100. A fixed value outside is refused before the start, a calculated one
   stops the lesson. A new motor command is sent only when the whole speed
   or the whole turn ratio (twice the steering) changes, because each command
   restarts the wheel correction. A value that rounds to zero stops the
-  motors while the condition is still tested.
+  motors while the condition is still tested. The simulator uses the value
+  without rounding, so there a speed of 0.3 still moves a little.
 - When the condition comes true the motors stop as `move_brake` or
   `motor_brake` says. `drive_until` stops the wheels it started, also when
   another stack chooses other wheels meanwhile. The new choice counts from
   the next drive.
 - There is no time limit. A condition that never comes true leaves the
   motors on until Back, or Stop in Brick Studio.
-- **A blocked or unplugged motor is not noticed** during these commands.
+- **A blocked or unplugged motor may not be noticed** during these commands.
+  With a fixed speed and steering it is not. With a calculated one, the next
+  new command finds an unplugged motor and ends the lesson.
   An unplugged sensor in the condition, the steering or the speed ends the
   lesson with its fault.
 - If another stack stops the one with the command, the motors go on until a
   stop command or the end of the lesson.
+
+## Buttons of the infrared remote
+
+`remote(port, channel)` gives the sensor's number for the held button or pair
+of buttons, 0 to 11. `remote_is(button, state='pressed', port=4, channel=1)`
+answers yes or no for `'red up'`, `'red down'`, `'blue up'`, `'blue down'` or
+`'beacon'`. A button stays pressed while a second one is held too, so two motors
+can follow one remote. The state `'released'` is the opposite. The sensor does not report every combination of three or more buttons.
+`HELD` in [operations.py](ev3libs/operations.py) lists the numbers for each
+button. Tested with simulated readings, not yet with a real remote.
 
 ## Values calculated by the brick
 

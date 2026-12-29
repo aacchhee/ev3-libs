@@ -4,8 +4,8 @@ import math
 import operator
 import random
 
-from .operations import NUMBERS, OPERATIONS
-from .language import parameters, validate
+from .operations import HELD, NUMBERS, OPERATIONS
+from .language import every, parameters, validate
 from .loops import CALCULATES, pace
 from .wording import TEXT_LIMIT, ascii_text, number_text
 
@@ -25,14 +25,16 @@ TESTS = {"when_color": "color_is", "when_touch": "pressed", "when_distance": "di
          "wait_touch": "pressed", "wait_distance": "distance_is", "wait_angle": "angle_is",
          "wait_button": "button_is"}
 SENSORS = {"pressed", "color", "color_is", "reflection", "light_is", "ambient", "ambient_is",
-           "distance", "distance_is", "angle", "angle_is", "gyro_rate", "proximity", "remote",
+           "distance", "distance_is", "angle", "angle_is", "gyro_rate", "proximity", "remote", "remote_is",
            "beacon_heading", "beacon_distance"}
 PRINT_WIDTH, PRINT_LINES = 22, 12        # the normal font on a screen of 178 x 128 dots
 SOUNDS = {"chime": (660, .35), "click": (900, .06), "alert": (330, .45), "pop": (520, .12)}
 
 
 def number(value, lo=-1e9, hi=1e9):
-    if type(value) not in (float, int) or not lo <= value <= hi:
+    if type(value) not in (float, int):
+        raise ValueError("Use a number here, not " + ("text" if isinstance(value, str) else "a yes/no value"))
+    if not lo <= value <= hi:
         raise ValueError(f"Choose a number from {lo} to {hi}")
     return value
 
@@ -181,6 +183,27 @@ class Simulator:
         self.audio = None
 
 
+EMPTY = {None: 0, "n": 0, "b": False, "t": "0"}     # what the brick stores before the first "set"
+
+
+class Scope(dict):
+    """The inputs of a running function, and what the brick keeps in each."""
+    kinds = {}
+
+
+def kept(value, kind):
+    """The value as the brick stores it: 1 for yes beside numbers, and no or "0" for something without a value yet."""
+    if kind == "t":
+        return value if isinstance(value, str) else "0"
+    return value if isinstance(value, str) or kind is None else bool(value) if kind == "b" else (
+        int(value) if isinstance(value, bool) else value)
+
+
+def count(value):
+    """A number in a calculation. Yes counts as 1, as in Python and on the brick."""
+    return number(kept(value, "n"))
+
+
 class Machine:
     def __init__(self, program, device, seed=None):
         self.program = validate(program)
@@ -198,6 +221,57 @@ class Machine:
         self.functions = {s["args"][0]: s for s in program if s["op"] == "define"}
         self.finished = False
         self.calling = {}
+        self.ready = {}     # value -> the same with its inputs worked out
+        from .native import Kinds
+        self.scopes = {}    # what a value is on the brick, and the inputs of the function it calls
+        try:
+            self.kinds = Kinds(self.program)
+        except ValueError:      # Check explains why this lesson does not fit the brick.
+            self.kinds = None
+
+        if self.kinds:
+            self.check_names()
+
+    def check_names(self):
+        """Check both branches, including the bodies of functions the lesson calls."""
+        pending = [s for s in self.program if s["op"] != "define"]
+        seen = set()
+        while pending:
+            stack = pending.pop()
+            inputs = parameters(stack["args"][1]) if stack["op"] == "define" else ()
+            for b in every([stack]):
+                if OPERATIONS[b["op"]]["kind"] not in ("value", "bool"):
+                    statement = b
+                if b["op"] == "variable":
+                    name = b["args"][0]
+                    if name not in inputs and name not in self.kinds.variables:
+                        error = ValueError(f"assign {name} before using it")
+                        error.block = statement
+                        raise error
+                if b["op"] in ("call", "result"):
+                    name = b["args"][0]
+                    if name in self.functions and name not in seen:
+                        seen.add(name)
+                        pending.append(self.functions[name])
+
+    def kind(self, name, env):
+        """What the brick keeps in a variable: numbers (n), yes/no (b) or text (t)."""
+        if name in env:
+            return env.kinds.get(name) if isinstance(env, Scope) else None
+        return self.kinds and self.kinds.variables.get(name)
+
+    def scope(self, v, env):
+        """What this call or choice gives on the brick, and the kinds of the function's inputs."""
+        kinds = env.kinds if isinstance(env, Scope) else {}
+        key = id(v), *sorted((name, kind or "") for name, kind in kinds.items())
+        if key not in self.scopes:
+            answer, inner = {}, {}
+            if self.kinds and v["op"] in ("call", "result"):
+                inner = self.kinds.call(v, kinds, (), answer)
+            elif self.kinds:
+                answer["the answer"] = self.kinds.of(v, kinds)
+            self.scopes[key] = answer.get("the answer"), inner
+        return self.scopes[key]
 
     def evaluate(self, v, env, depth):
         """A value that may call the program's own functions, which can take time."""
@@ -207,7 +281,7 @@ class Machine:
         if op in ("and", "or", "choose"):
             first = yield from self.evaluate(args[0], env, depth)
             if op == "choose":
-                return (yield from self.evaluate(args[1 if first else 2], env, depth))
+                return kept((yield from self.evaluate(args[1 if first else 2], env, depth)), self.scope(v, env)[0])
             return bool(first and (yield from self.evaluate(args[1], env, depth))) if op == "and" else bool(
                 first or (yield from self.evaluate(args[1], env, depth)))
         a = []
@@ -215,10 +289,16 @@ class Machine:
             a.append((yield from self.evaluate(x, env, depth)))
         if op == "result":
             at = self.at
-            result = yield from self.function(a, depth)
+            result = yield from self.function(a, depth, self.scope(v, env))
             self.at = at
             return result
-        return self.value({"op": op, "args": a}, env)
+        return self.value(self.worked_out(v, a), env)
+
+    def worked_out(self, v, a):
+        """This value with finished inputs. It stays one object, which "changed by" needs."""
+        out = self.ready.setdefault(id(v), {"op": v["op"]})
+        out["args"] = a
+        return out
 
     def calls(self, v):
         """Does this value call one of the program's own functions?"""
@@ -228,8 +308,9 @@ class Machine:
             self.calling[id(v)] = v["op"] == "result" or any(map(self.calls, v["args"]))
         return self.calling[id(v)]
 
-    def function(self, a, depth):
+    def function(self, a, depth, scope):
         """Run a function and return what it gives back."""
+        answer, kinds = scope
         if a[0] not in self.functions:
             raise ValueError(f"Define {a[0]} first")
         fn = self.functions[a[0]]
@@ -237,8 +318,10 @@ class Machine:
         vals = a[1] if isinstance(a[1], tuple) else (a[1],) if args else ()
         if len(args) != len(vals):
             raise ValueError(f"{a[0]} expects {len(args)} inputs")
-        end = yield from self.execute(fn["body"], dict(zip(args, vals)), depth + 1)
-        return end[1] if isinstance(end, tuple) else 0
+        env = Scope((name, kept(v, kinds.get(name))) for name, v in zip(args, vals))
+        env.kinds = kinds
+        end = yield from self.execute(fn["body"], env, depth + 1)
+        return kept(end[1], answer) if isinstance(end, tuple) else EMPTY[answer]
 
     def value(self, v, env):
         if not isinstance(v, dict):
@@ -249,7 +332,7 @@ class Machine:
         if op == "or":
             return bool(self.value(args[0], env) or self.value(args[1], env))
         if op == "choose":
-            return self.value(args[1 if self.value(args[0], env) else 2], env)
+            return kept(self.value(args[1 if self.value(args[0], env) else 2], env), self.scope(v, env)[0])
         a = [self.value(x, env) for x in args]
         if op in BINARY:
             if op == "plus" and any(isinstance(x, str) for x in a):
@@ -257,7 +340,7 @@ class Machine:
                     raise ValueError("Use str() to put a number in text")
                 return (text(a[0]) + text(a[1]))[:TEXT_LIMIT]
             if op in ("plus", "minus", "multiply", "divide", "mod"):
-                return number(BINARY[op](*map(number, a)))
+                return number(BINARY[op](*map(count, a)))
             if any(isinstance(x, str) for x in a):
                 if op != "equal":
                     raise ValueError("Compare a number with a number")
@@ -272,18 +355,18 @@ class Machine:
         if op == "length":
             return len(text(a[0]))
         if op == "power":
-            return number(power(*map(number, a)))
+            return number(power(*map(count, a)))
         if op in ("least", "most"):
-            return (min if op == "least" else max)(map(number, a))
+            return (min if op == "least" else max)(map(count, a))
         if op == "trunc":
-            return math.trunc(number(a[0]))
+            return math.trunc(count(a[0]))
         if op == "decimals":
-            return f"{number(a[0]) + 0:{a[1]}}"
+            return f"{count(a[0]) + 0:{a[1]}}"
         if op == "copies":
             return (text(a[0]) * max(0, integer(a[1], -1e9, 1e9)))[:TEXT_LIMIT] if isinstance(a[0], str) else (
                 number(a[0] * a[1]))
         if op in ("total", "lowest", "highest"):
-            items = list(map(number, self.lists.get(a[0], [])))
+            items = [count(x) for x in self.lists.get(a[0], [])]
             if not items and op != "total":
                 raise ValueError("The list has 0 items")
             return number(sum(items)) if op == "total" else (min if op == "lowest" else max)(items)
@@ -295,16 +378,16 @@ class Machine:
             return wanted in items if op == "contains" else items.count(wanted) if op == "occurs" else (
                 items.index(wanted) + 1)
         if op == "round":
-            return math.floor(number(a[0]) + .5)
+            return math.floor(count(a[0]) + .5)
         if op == "math":
-            return number(MATH[a[0]](number(a[1])))
+            return number(MATH[a[0]](count(a[1])))
         if op == "args":
             values = (a[0],) + (a[1] if isinstance(a[1], tuple) else (a[1],))
             if len(values) > 24 or any(isinstance(v, (list, tuple)) for v in values):
                 raise ValueError("Use up to 24 simple inputs")
             return values
         if op == "variable":
-            return env.get(a[0], self.variables.get(a[0], 0))
+            return self.stored(a[0], env)
         if op in ("size", "items", "item"):
             items = self.lists.get(a[-1], [])
             if op == "item":
@@ -321,11 +404,12 @@ class Machine:
             return self.device.read(f"rgb_{a[0]}", integer(a[1], 1, 4))
         if op not in SENSORS:
             raise ValueError(f"{op} is not on the virtual brick")
-        p = integer(a[0], 1, 4)
-        if op == "remote":
-            channel = integer(a[1], 1, 4)
+        p = integer(a[2 if op == "remote_is" else 0], 1, 4)
+        if op in ("remote", "remote_is"):
+            channel = integer(a[-1], 1, 4)
             # Channel one keeps the short name.
-            return self.device.read("remote", p) if channel == 1 else self.device.read(f"remote_{channel}_", p)
+            code = self.device.read("remote" if channel == 1 else f"remote_{channel}_", p)
+            return code if op == "remote" else (code in HELD[a[0]]) == (a[1] == "pressed")
         kind = {"pressed": "touch", "light_is": "reflection", "ambient_is": "ambient",
                 "distance_is": "distance", "color_is": "color", "angle_is": "angle"}.get(op, op)
         val = self.device.read(kind, p)
@@ -340,6 +424,8 @@ class Machine:
             val = max(0, min(100, math.floor((val - lo) * 100 / (hi - lo) + .5)))
         if kind == "distance":
             val /= {"cm": 10, "mm": 1, "inches": 25.4}[a[-1]]
+        if op.endswith("_is"):
+            number(a[2])
         if kind == "angle":
             val -= self.zeros.get(p, 0)
             if op == "angle_is" and a[1] == "changed by":
@@ -353,13 +439,23 @@ class Machine:
             return COMPARE[a[1]](val, a[2])
         return val
 
-    def condition(self, b, env):
-        op, args = b["op"], b["args"]
+    def condition(self, b, env, depth=0):
+        """The condition of a "wait until" or an event."""
+        op, a = b["op"], []
+        for x in b["args"]:
+            a.append((yield from self.evaluate(x, env, depth)))
         if op == "when_timer":
-            return self.device.now - self.timer > self.value(args[0], env)
+            return self.device.now - self.timer > a[0]
         if op in TESTS:
-            return self.value(self.tests[id(b)], env)
-        return self.value(args[0], env)
+            return self.value(self.worked_out(self.tests[id(b)], a), env)
+        return a[0]
+
+    def stored(self, name, env):
+        if name in env:
+            return env[name]
+        if self.kinds and name not in self.kinds.variables:     # Check refuses this lesson too.
+            raise ValueError(f"assign {name} before using it")
+        return self.variables.get(name, EMPTY[self.kind(name, env)])
 
     @staticmethod
     def position(value, size, extra=0):
@@ -445,22 +541,22 @@ class Machine:
         d = self.device
         if OPERATIONS[op].get("family") in ("motor", "movement"):
             return self.motion(op, a)
-        if op in ("set", "change"):
+        if op == "set":
             name, val = a
-            dst = env if name in env else self.variables
-            if op == "change" and type(dst.get(name, 0)) in (int, float):
-                val = number(dst.get(name, 0) + number(val))
-            dst[name] = val
+            (env if name in env else self.variables)[name] = kept(val, self.kind(name, env))
         elif op == "sort":
             items = self.lists.setdefault(a[0], [])
-            for x in items:
-                number(x)
+            if any(isinstance(x, str) for x in items):
+                raise ValueError("Only numbers can be sorted")
             items.sort(reverse=a[1])
         elif op in ("append", "delete", "delete_all", "insert", "replace"):
             name = a[1] if op == "replace" else a[-1]
             items = self.lists.setdefault(name, [])
-            if op in ("append", "insert", "replace") and not isinstance(a[-1] if op == "replace" else a[0], (str, int, float)):
-                raise ValueError("Store numbers or text in lists")
+            if op in ("append", "insert", "replace"):
+                at = 2 if op == "replace" else 0
+                if not isinstance(a[at], (str, int, float)):
+                    raise ValueError("Store numbers or text in lists")
+                a = [*a[:at], kept(a[at], self.kinds and self.kinds.lists.get(name)), *a[at + 1:]]
             if op == "append":
                 items.append(a[0])
             elif op == "insert":
@@ -535,8 +631,7 @@ class Machine:
             if op == "wait_until" or op in TESTS:
                 if op in TESTS:
                     self.tests[id(b)] = dict(b, op=TESTS[op])
-                while not ((yield from self.evaluate(b["args"][0], env, depth)) if op == "wait_until"
-                           else self.condition(b, env)):
+                while not (yield from self.condition(b, env, depth)):
                     yield .02
                     self.at = b
                 continue
@@ -544,9 +639,13 @@ class Machine:
                 yield from self.move_until(b, env, depth)
                 continue
             a = []
+            # As in Python, "change" reads the old value before a function runs.
+            old = self.stored(b["args"][0], env) if op == "change" else None
             for x in () if op == "until" else b["args"]:
                 a.append((yield from self.evaluate(x, env, depth)))
             self.at = b
+            if op == "change":
+                op, a = "set", [a[0], self.value({"op": "plus", "args": [old, a[1]]}, env)]
             if op in ("break", "continue"):
                 return op
             if op in ("return", "leave"):
@@ -575,7 +674,7 @@ class Machine:
                     quick = op == "repeat" or self.pace[id(b)] == CALCULATES
                     yield 0 if quick else max(0, .02 - spent) if op == "until" or not spent else 0
             elif op == "call":
-                yield from self.function(a, depth)
+                yield from self.function(a, depth, self.scope(b, env))
             elif op in ("broadcast", "broadcast_wait"):
                 # A receiver starts again, even when it still works on an earlier message.
                 heard = [s for s in self.program
@@ -583,7 +682,7 @@ class Machine:
                 for s in heard:
                     self.tasks.pop(self.active.get(id(s)), None)
                 children = [self.spawn(s) for s in heard]
-                if self.current not in self.tasks:
+                if self.current and self.current not in self.tasks:
                     return
                 while op == "broadcast_wait" and any(t in self.tasks for t in children):
                     yield .02
@@ -596,7 +695,7 @@ class Machine:
                     self.tasks.clear()
                 return
             elif op == "stop_others":
-                self.tasks = {self.current: self.tasks[self.current]}
+                self.tasks = {task: work for task, work in self.tasks.items() if task == self.current}
             else:
                 delay = self.effect(op, a, env)
                 if delay:
@@ -629,6 +728,30 @@ class Machine:
         self.at = b
         self.motion(stop, ports, wheels)
 
+    def watch(self, hats):
+        """Start a stack when its condition becomes true, unless it is still running."""
+        for s in hats:
+            self.at = s
+            hit = bool((yield from self.condition(s, {})))
+            if hit and not self.edge.get(id(s), False) and not self.busy(s):
+                self.spawn(s)
+            self.edge[id(s)] = hit
+
+    def proceed(self, work):
+        """Go on until the next pause and return when that ends, or None at the end."""
+        self.operations += 1
+        if self.operations > 1_000_000:
+            error = ValueError("Simulation step limit reached")
+            error.block = self.at
+            raise error
+        try:
+            return self.device.now + next(work)
+        except (ValueError, TypeError, ArithmeticError) as error:
+            error.block = self.at
+            raise
+        except StopIteration:
+            return None
+
     def run(self, seconds=10):
         self.tests = {id(s): dict(s, op=TESTS[s["op"]]) for s in self.program if s["op"] in TESTS}
         hats = [s for s in self.program if s["op"] not in ("start", "define", "receive")]
@@ -636,15 +759,16 @@ class Machine:
             if s["op"] == "start":
                 self.spawn(s)
         device = self.device
+        watching, again = None, 0
         try:
             while not self.finished and device.now <= seconds:
                 self.current = 0
-                for s in hats:
-                    self.at = s
-                    hit = bool(self.condition(s, {}))
-                    if hit and not self.edge.get(id(s), False) and not self.busy(s):
-                        self.spawn(s)
-                    self.edge[id(s)] = hit
+                while hats and not self.finished and (again is None or again <= device.now + 1e-8):
+                    watching = watching or self.watch(hats)
+                    again = self.proceed(watching)
+                    if again is None:
+                        watching = None
+                        break
                 if not self.tasks and not hats:
                     self.finished = True
                     break
@@ -654,17 +778,8 @@ class Machine:
                     gen, due = self.tasks[task]
                     self.current = task
                     while task in self.tasks and due <= device.now + 1e-8:
-                        self.operations += 1
-                        if self.operations > 1_000_000:
-                            error = ValueError("Simulation step limit reached")
-                            error.block = self.at
-                            raise error
-                        try:
-                            due = device.now + next(gen)
-                        except (ValueError, TypeError, ArithmeticError) as error:
-                            error.block = self.at
-                            raise
-                        except StopIteration:
+                        due = self.proceed(gen)
+                        if due is None:
                             self.tasks.pop(task, None)
                             break
                         if task in self.tasks:
@@ -674,7 +789,7 @@ class Machine:
                 if not self.finished:
                     if device.now >= seconds:
                         break
-                    due = min((t for _, t in self.tasks.values() if t > device.now + 1e-8),
+                    due = min((t for t in (again or 0, *(t for _, t in self.tasks.values())) if t > device.now + 1e-8),
                               default=seconds)
                     device.advance(min(.02, seconds - device.now, due - device.now))
         finally:

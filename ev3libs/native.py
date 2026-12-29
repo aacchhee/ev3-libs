@@ -22,7 +22,7 @@ from panel import COLORS as LIGHTS
 from rbf import IMAGE, THREAD, VERSION, Program
 from sensors import PortRequirements, BEACON, GROUPS, SOURCES, TOUCH
 
-from .operations import OPERATIONS
+from .operations import HELD, OPERATIONS
 from .language import parameters, validate
 from .loops import CALCULATES, pace
 from .machine import BINARY, BUTTONS, COLORS, MATH, PRINT_LINES, PRINT_WIDTH, SOUNDS, TESTS, power
@@ -141,7 +141,7 @@ class Kinds:
             self.visits = 0
             for stack in program:
                 if stack["op"] != "define":
-                    self.walk(stack["body"], {}, ())
+                    self.walk([stack], {}, ())      # an event has inputs, too
             if before == (self.variables, self.lists):
                 break
 
@@ -235,7 +235,6 @@ class Kinds:
                 if op in ("set", "change"):
                     table = env if a[0] in env else self.variables
                     table.setdefault(a[0], None)
-                    # Adding only makes sense for numbers. Text is replaced, as in the simulator.
                     kind = self.of(a[1], env)
                     self.merge(table, a[0], "n" if op == "change" and kind == "b" else kind)
                 elif op in ("append", "insert"):
@@ -250,11 +249,6 @@ class Kinds:
                 if not hasattr(error, "block"):
                     error.block = b
                 raise
-
-
-def calls(v):
-    """Does this value call one of the program's own functions?"""
-    return isinstance(v, dict) and (v["op"] == "result" or any(map(calls, v["args"])))
 
 
 @dataclass
@@ -312,7 +306,8 @@ class Compiler:
                 if setting["op"] == "wheels":
                     first_pair = "".join(setting["args"])
                     break
-                if setting["op"] != "set" or isinstance(setting["args"][1], dict):
+                if setting["op"] != "delete_all" and (
+                        setting["op"] != "set" or isinstance(setting["args"][1], dict)):
                     break
         self.pairs = [first_pair]
         for b in every(program):
@@ -438,17 +433,22 @@ class Compiler:
             out = self.number_slot()
             self.choose(a, env, lambda x: t.emit(ev.opMoveF_F, real(self.number(x, env, logical=True)), out))
             return out
+
+        def count(x):
+            """A number in a calculation, where yes counts as 1 as in Python."""
+            return self.number(x, env, logical=True)
+
         if op == "power":
-            return self.power(self.number(a[0], env), self.number(a[1], env))
+            return self.power(count(a[0]), count(a[1]))
         if op in ("least", "most"):
-            x, y = self.number(a[0], env), self.number(a[1], env)
+            x, y = count(a[0]), count(a[1])
             out, done = self.number_slot(x), self.label()
             self.jump(ev.opJr_LteqF if op == "least" else ev.opJr_GteqF, done, out, real(y))
             t.emit(ev.opMoveF_F, real(y), out)
             t.label(done)
             return out
         if op == "trunc":
-            x = self.number(a[0], env)
+            x = count(a[0])
             if not isinstance(x, bytes):
                 return math.trunc(x)
             out, done = self.number_slot(), self.label()
@@ -462,9 +462,9 @@ class Compiler:
         if op in ("find", "occurs"):
             return self.search(op, a[0], a[1], env)
         if op in ("plus", "minus", "multiply", "divide", "mod"):
-            return self.arithmetic(op, self.number(a[0], env), self.number(a[1], env))
+            return self.arithmetic(op, count(a[0]), count(a[1]))
         if op == "round":
-            x = self.number(a[0], env)
+            x = count(a[0])
             if not isinstance(x, bytes):
                 return math.floor(x + .5)
             out = self.number_slot()
@@ -472,7 +472,7 @@ class Compiler:
             t.emit(ev.opMath, ev.FLOOR, out, out)
             return out
         if op == "math":
-            return self.function(a[0], self.number(a[1], env))
+            return self.function(a[0], count(a[1]))
         if op == "random":
             return self.random(*(self.integer(x, env, -1000000, 1000000) for x in a))
         if op == "length":
@@ -607,11 +607,15 @@ class Compiler:
             t.label(done)
         return self.checked(out) if op == "total" else out
 
+    def unused(self, v, env):
+        """Nobody needs this value, but working it out can fail or run a function."""
+        if isinstance(v, dict):
+            if self.kinds.of(v, env.kinds) == "t":
+                self.text(v, env)
+            else:
+                self.number(v, env, logical=True)
+
     def contains(self, value, name, env, yes, no):
-        t = self.t
-        kind = self.lists[name][0]
-        if (self.kinds.of(value, env.kinds) == "t") != (kind == "t"):
-            return self.goto(no)
         with self.scratch():
             self.jump(ev.opJr_GtF, yes, self.search("contains", value, name, env), real(0))
         self.goto(no)
@@ -621,8 +625,11 @@ class Compiler:
         t, out = self.t, self.number_slot(0)
         kind = self.lists[name][0]
         if (self.kinds.of(value, env.kinds) == "t") != (kind == "t"):
+            self.unused(value, env)
             if op == "find":
-                raise Unsupported("A number never equals text")
+                if self.kinds.lists.get(name):
+                    raise Unsupported("A number never equals text")
+                self.goto(self.fault(Result.ITEM))      # nothing ever fills this list
             return out
         with self.scratch():
             x, i = self.element(name, value, env), t.take(4)
@@ -832,7 +839,7 @@ class Compiler:
         if op == "copies":
             return self.copies(self.text(a[0], env), self.integer(a[1], env, -1e9, 1e9))
         if op == "decimals":
-            x = self.number(a[0], env)
+            x = self.number(a[0], env, logical=True)
             if not isinstance(x, bytes):
                 return quoted(f"{x + 0:{a[1]}}")
             out, plain = t.take(4, 8), self.number_slot()
@@ -908,6 +915,11 @@ class Compiler:
             key = t.take(1)
             t.emit(ev.opUI_Button, ev.PRESSED, EV3_KEYS[a[0]], key)
             self.jump(ev.opJr_True, *((yes,) if a[1] == "pressed" else (no,)), key)
+            return self.goto(no if a[1] == "pressed" else yes)
+        if op == "remote_is":
+            code = self.sensor("remote", a[2:], env)
+            for held in HELD[a[0]]:
+                self.jump(ev.opJr_EqF, yes if a[1] == "pressed" else no, code, real(held))
             return self.goto(no if a[1] == "pressed" else yes)
         if op in READINGS:
             x = self.sensor(READINGS[op], [a[0], a[-1]] if op == "distance_is" else a[:1], env)
@@ -1735,6 +1747,8 @@ class Compiler:
             return self.control(b, env, end)
         if op in ("drive_until", "motor_until"):
             return self.move_until(op, a, env)
+        if op not in TESTS and op != "call":
+            a, env = self.in_order(a, env)
         if OPERATIONS[op].get("family") == "motor":
             return self.motor_block(op, a, env)
         if OPERATIONS[op].get("family") == "movement":
@@ -1762,9 +1776,8 @@ class Compiler:
                     t.emit(ev.opStrings, ev.DUPLICATE, self.text(a[0], env), env.answer.code)
                 else:
                     t.emit(ev.opMoveF_F, real(self.number(a[0], env, logical=True)), env.answer.code)
-            elif op == "return" and calls(a[0]):
-                (self.text if self.kinds.of(a[0], env.kinds) == "t" else
-                 lambda v, e: self.number(v, e, logical=True))(a[0], env)
+            elif op == "return":
+                self.unused(a[0], env)
             self.goto(env.leave)
         elif op in ("broadcast", "broadcast_wait"):
             self.broadcast(op, a[0], env)
@@ -1822,13 +1835,18 @@ class Compiler:
 
     def assign(self, op, a, env):
         t, target = self.t, self.variable(a[0], env)
+        if op == "change" and (target.kind == "t" or any(
+                v["op"] == "result" for v in every([v for v in a if isinstance(v, dict)], values=True))):
+            # As in Python, text gets longer, and the old value is read before a function runs.
+            old = {"op": "variable", "args": a[:1]}
+            op, a = "set", [a[0], {"op": "plus", "args": [old, a[1]]}]
         if target.kind == "t":
             t.emit(ev.opStrings, ev.DUPLICATE, self.text(a[1], env), target.code)
         elif op == "set":
             t.emit(ev.opMoveF_F, real(self.number(a[1], env, logical=True)), target.code)
         else:
             # One instruction, so two stacks can count together.
-            t.emit(ev.opAddF, target.code, real(self.number(a[1], env)), target.code)
+            t.emit(ev.opAddF, target.code, real(self.number(a[1], env, logical=True)), target.code)
             self.checked(target.code)
 
     def adjust(self, op, a, env):
@@ -1928,6 +1946,29 @@ class Compiler:
                         ["move"] if b["op"] == "move_speed" else self.known_speeds):
                     self.known_speeds[key] = None
 
+    def in_order(self, inputs, env):
+        """Functions in two inputs of a step run from left to right, whatever the step needs first."""
+        found = [i for i, v in enumerate(inputs) if isinstance(v, dict)]
+        if len(found) < 2 or not any(v["op"] == "result" for v in every([inputs[i] for i in found], values=True)):
+            return inputs, env
+        env = replace(env, values=dict(env.values), kinds=dict(env.kinds))
+        inputs = list(inputs)
+        for i in found:
+            name = f"input {i}"     # a student's name has no space
+            env.kinds[name], env.values[name] = self.stored(self.kinds.of(inputs[i], env.kinds), inputs[i], env)
+            inputs[i] = dict(op="variable", args=[name])
+        return inputs, env
+
+    def stored(self, kind, v, env):
+        """Work out a value and keep it for the rest of the step."""
+        kind = kind or "n"
+        if kind == "t":
+            place = self.t.take(4, WORDS)
+            self.t.emit(ev.opStrings, ev.DUPLICATE, self.text(v, env), place)
+        else:
+            place = self.number_slot(self.number(v, env, logical=True))
+        return kind, Value(kind, place)
+
     def invoke(self, v, env):
         """Work through a function in the middle of a calculation and return its answer."""
         kind = self.kinds.of(v, env.kinds) or "n"
@@ -1944,29 +1985,26 @@ class Compiler:
         kinds = self.kinds.call(b, env.kinds, env.path)
         inner = Scope({}, kinds, (*env.path, b["args"][0]), leave=self.label(), answer=answer, end=end)
         for name, v in zip(names, values):
-            if (kinds[name] or "n") == "t":
-                place = self.t.take(4, WORDS)
-                self.t.emit(ev.opStrings, ev.DUPLICATE, self.text(v, env), place)
-            else:
-                place = self.number_slot(self.number(v, env, logical=True))
-            inner.values[name] = Value(kinds[name] or "n", place)
+            inner.values[name] = self.stored(kinds[name], v, env)[1]
         self.nested(body, inner, end)
         self.t.label(inner.leave)
 
     def broadcast(self, op, message, env):
         """Start the receivers again, even those still busy with an earlier message."""
         t, own, started = self.t, None, []
+        kind = self.kinds.of(message, env.kinds)
+        sent = self.text(message, env)  # Evaluate once even with no matching receiver.
         for s in self.stacks:
             if s["op"] != "receive":
                 continue
             heard, after = self.label(), self.label()
             # The message to listen for belongs to the other stack, so inputs here do not count.
-            pairs = (message, env), (s["args"][0], Scope({}, {}, ()))
-            if len({self.kinds.of(v, scope.kinds) for v, scope in pairs}) == 2:
+            listener = s["args"][0]
+            if kind != self.kinds.of(listener, {}):
                 continue
             with self.scratch():
                 same = t.take(1)
-                t.emit(ev.opStrings, ev.COMPARE, *(self.text(v, scope) for v, scope in pairs), same)
+                t.emit(ev.opStrings, ev.COMPARE, sent, self.text(listener, Scope({}, {}, ())), same)
                 self.jump(ev.opJr_False, after, same)
             t.label(heard)
             if s is self.hat:
@@ -2007,16 +2045,16 @@ class Compiler:
             self.goto(waiting)
             t.label(done)
 
-    def setting(self, key, place, v, env):
-        x = self.between(v, env, -100, 100, "speed must be from -100 to 100")
+    def setting(self, key, place, x):
         self.known_speeds[key] = x if not isinstance(x, bytes) and not self.many else None
         self.t.emit(ev.opMoveF_F, real(x), place)
 
     def motor_block(self, op, a, env):
         t, ports = self.t, a[0]
         if op == "motor_speed":
+            speed = self.between(a[1], env, -100, 100, "speed must be from -100 to 100")
             for p in ports:
-                self.setting(p, self.speeds[p], a[1], env)
+                self.setting(p, self.speeds[p], speed)
         elif op == "motor_brake":
             for p in ports:
                 t.emit(ev.opMove8_8, int(a[1] != "float"), self.brakes[p])
@@ -2045,7 +2083,8 @@ class Compiler:
                 raise Unsupported("Choose different left and right motors")
             t.emit(ev.opMove8_8, self.pairs.index("".join(a)), self.pair)
         elif op == "move_speed":
-            self.setting("move", self.move_speed, a[0], env)
+            self.setting("move", self.move_speed,
+                         self.between(a[0], env, -100, 100, "speed must be from -100 to 100"))
         elif op == "move_brake":
             self.each_pair(lambda pair: [t.emit(ev.opMove8_8, int(a[0] != "float"), self.brakes[p])
                                          for p in pair])

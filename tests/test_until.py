@@ -11,8 +11,8 @@ from ev3libs import Lesson
 from ev3libs.native import NativeLesson
 from rbf import IMAGE, THREAD
 
-TOUCH, COLOR, LARGE_MOTOR = 16, 29, 7
-MOVES = {ev.opMove8_8: "bb", ev.opMove32_32: "ii", ev.opMove32_F: "if", ev.opMoveF_32: "fi", ev.opMoveF_F: "ff"}
+TOUCH, COLOR, INFRARED, LARGE_MOTOR = 16, 29, 33, 7
+MOVES = {ev.opMove8_8: "bb", ev.opMove16_16: "hh", ev.opMove32_32: "ii", ev.opMove32_F: "if", ev.opMoveF_32: "fi", ev.opMoveF_F: "ff"}
 SUMS = {op: (kind, f) for names, kind in (("8", "b"), ("32", "i"), ("F", "f"))
         for name, f in (("Add", operator.add), ("Sub", operator.sub), ("Mul", operator.mul), ("Div", operator.truediv))
         if (op := getattr(ev, f"op{name}{names}", None))}
@@ -22,12 +22,16 @@ JUMPS = {op: (kind, f) for names, kind in (("8", "b"), ("32", "i"), ("F", "f"))
          if (op := getattr(ev, f"opJr_{name}{names}", None))}
 
 
-def run(source, touch, light=lambda ms: 0, limit=5000):
-    """Follow the lesson's own thread in the compiled file. Return its motor commands and when they came."""
+def run(source, touch=lambda ms: 0, light=lambda ms: 0, limit=5000, remote=None, settle=0):
+    """Follow the lesson's own thread in the compiled file. Return its motor commands and when they came.
+
+    A remote gives the codes of its four channels, on port 4. With settle, the sensor starts
+    in another mode and has no data for that many milliseconds after the change."""
     image = NativeLesson(Lesson.from_python(source).program).compile()
     start, _, _, size = THREAD.unpack_from(image, IMAGE.size + THREAD.size)
     space = {0: bytearray(size + 4), 0x20: bytearray(IMAGE.unpack_from(image)[4] + 4)}
     pc, now, sent = start, 0, []
+    mode, ready = 0 if settle else 2, 0
 
     def place():
         nonlocal pc
@@ -79,6 +83,12 @@ def run(source, touch, light=lambda ms: 0, limit=5000):
                       else bool(read("b")) == (op == ev.opJr_True))
             step = read("i")
             pc += step if go else 0
+        elif op == ev.opStrings:
+            # A constant message is copied into a function return slot. There is no listener.
+            if read("b") != ev.DUPLICATE[0] or image[pc] != 0x80:
+                raise AssertionError("expected a literal string")
+            pc = image.index(0, pc + 1) + 1
+            place()
         elif op == ev.opMath:
             what, value = read("b"), read("f")
             write("f", {3: math.floor, 4: math.ceil, 6: abs,
@@ -88,21 +98,25 @@ def run(source, touch, light=lambda ms: 0, limit=5000):
                 raise AssertionError("only the device type is needed")
             read("b")
             port = read("b")
-            write("b", LARGE_MOTOR if port >= 16 else TOUCH if port == 0 else COLOR)
-            write("b", 0)
+            write("b", LARGE_MOTOR if port >= 16 else TOUCH if port == 0 else INFRARED if port == 3 else COLOR)
+            write("b", mode if port == 3 else 0)
         elif op == ev.opInput_Read:
             for _ in range(4):
                 read("b")
             write("b", 100 * touch(now))
         elif op == ev.opInput_ReadExt:
-            for _ in range(6):
-                read("b")
-            write("i", light(now))
+            _, port, _, wanted, _, count = (read("b") for _ in range(6))
+            if port == 3 and mode != wanted:
+                mode, ready = wanted, now + settle
+            for value in ([light(now)] * count if port != 3 else remote(now) if now >= ready else [-2 ** 31] * count):
+                write("i", value)
         elif op == ev.opInput_Test:
-            read("b"), read("b")
-            write("b", 0)
+            read("b")
+            write("b", read("b") == 3 and now < ready)
         elif op == ev.opTimer_Wait:
             now += read("i")
+            write("i", now)
+        elif op == ev.opTimer_Read:
             write("i", now)
         elif op == ev.opTimer_Ready:
             read("i")
@@ -125,6 +139,19 @@ class Until(unittest.TestCase):
 
     def simulate(self, source, inputs, seconds=5):
         return Lesson.from_python(source).simulate(inputs, seconds)
+
+    def test_message_runs_even_without_receivers(self):
+        for action in ("broadcast", "broadcast_wait"):
+            source = ("def message():\n    robot.motor_stop('A')\n    return 'done'\n"
+                      f"robot.motor_start_at('A', 25)\nrobot.{action}(message())\nrobot.wait(1)")
+            self.assertEqual(run(source, lambda _: 0), [(0, "run", 1, 25), (0, "stop", 1)])
+            self.assertEqual(self.simulate(source, {})["events"][1][:3], [0, "stop", "A"])
+
+    def test_one_speed_for_multiple_motors(self):
+        source = ("def speed():\n    robot.motor_at('D', 1, 'seconds', 20)\n    return 20\n"
+                  "robot.motor_speed('AB', speed())")
+        self.assertEqual(run(source, lambda _: 0), [(0, "run", 8, 20)])
+        self.assertEqual(self.simulate(source, {})["seconds"], 1)
 
     def test_simulator_starts_once_and_stops(self):
         result = self.simulate("robot.drive_until(robot.pressed(1), 0, 30)\nrobot.beep(523, 0.1)", self.PRESSED)
@@ -222,6 +249,12 @@ class Until(unittest.TestCase):
         source = ("def go(speed, side):\n    robot.drive_until(robot.pressed(1), side, speed)\n"
                   "with robot.start():\n    go(30, 0)")
         self.assertEqual(run(source, lambda ms: ms >= 100)[0], (0, "drive", 6, 30, 0))
+
+    def test_a_fault_in_an_unused_answer_ends_the_lesson(self):
+        source = "def f():\n    return 1 / z\nz = {}\nf()\nrobot.motor_until('A', robot.pressed(1), 30)"
+        for z, moves in ((1, 1), (0, 0)):
+            sent = run(source.format(z), lambda ms: ms > 100)
+            self.assertEqual(sum(what == "run" for _, what, *_ in sent), moves)
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ CMP = ["<", ">", "=", "<=", ">="]
 DIST = ["cm", "inches", "mm"]
 STATE = ["pressed", "released"]
 COLORS = ["red", "black", "blue", "green", "yellow", "white", "brown", "none"]
+REMOTE = ["red up", "red down", "blue up", "blue down", "beacon"]
 BUTTONS = ["center", "left", "right", "up", "down"]
 ANGLE = CMP + ["changed by"]
 LIGHT = ["green", "red", "orange", "green_pulse", "red_pulse", "orange_pulse",
@@ -30,6 +31,10 @@ SOUNDS = ["chime", "click", "alert", "pop"]
 # What robot.color() and robot.button() return for each name.
 NUMBERS = {"color": ("none", "black", "blue", "green", "yellow", "red", "white", "brown"),
            "button": ("none", "left", "center", "right", "up", "down")}
+
+# The numbers that robot.remote() returns while a button is held, alone or with a second one.
+HELD = {"red up": (1, 5, 6, 10), "red down": (2, 7, 8, 10), "blue up": (3, 5, 7, 11),
+        "blue down": (4, 6, 8, 11), "beacon": (9,)}
 
 add("motor", ports=PORTS, direction=TURN, amount=1, unit=UNIT, family="motor")
 add("motor_at", ports=PORTS, amount=1, unit=UNIT, speed=25, family="motor")
@@ -118,6 +123,7 @@ add("gyro_rate", "value", port=2, family="sensor")
 add("rgb", "value", part=["red", "green", "blue"], port=3, family="sensor")
 add("proximity", "value", port=4, family="sensor")
 add("remote", "value", port=4, channel=1, family="sensor")
+add("remote_is", "bool", button=REMOTE, state=STATE, port=4, channel=1, family="sensor")
 add("beacon_heading", "value", port=4, family="sensor")
 add("beacon_distance", "value", port=4, family="sensor")
 add("wait_button", button=BUTTONS, state=STATE, family="sensor")
