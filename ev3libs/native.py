@@ -23,7 +23,7 @@ from rbf import IMAGE, THREAD, VERSION, Program
 from sensors import PortRequirements, BEACON, GROUPS, SOURCES, TOUCH
 
 from .reader import LIST_LIMIT
-from .operations import HELD, OPERATIONS
+from .operations import HELD, MAX_MARK, OPERATIONS
 from .language import event_initializers, parameters, validate
 from .loops import CALCULATES, pace
 from .machine import BINARY, BUTTONS, COLORS, MATH, PRINT_LINES, PRINT_WIDTH, SOUNDS, TESTS, power
@@ -327,13 +327,21 @@ class Compiler:
         self.printed = self.share(4)        # lines that print() has filled
         self.t = None
         self.step, self.block, self.hat = 1, None, None
-        self.threads = [self.stack(s) for s in self.stacks]
-        if self.hats:
-            self.threads.append(self.watcher())
+        self.assigned = {}
+        if capture and capture.variables:
+            from .capture import recordable
+            if not set(capture.variables) <= recordable(program, kinds).keys():
+                raise ValueError("captureVariables")
+            self.assigned = {name: self.share(1) for name in capture.variables}
+        self.capture = capture
         self.sampler = None
         if capture is not None:
             from .capture import Sampler
             self.sampler = Sampler(self, capture)
+        self.threads = [self.stack(s) for s in self.stacks]
+        if self.hats:
+            self.threads.append(self.watcher())
+        if self.sampler:
             self.threads.append(self.sampler.thread(self, Thread()))
         self.threads.insert(0, self.supervisor())
 
@@ -1794,6 +1802,10 @@ class Compiler:
                     if s is not self.hat:
                         t.emit(ev.opObject_Stop, self.ids[id(s)])
                         t.emit(ev.opMove8_8, 0, self.running[id(s)])
+        elif op == "mark":
+            code = self.integer(a[0], env, 1, MAX_MARK)
+            if self.sampler and self.sampler.plan.events:
+                self.sampler.mark(self, code)
         elif op == "reset_timer":
             t.emit(ev.opTimer_Read, self.timer)
         elif op in ("reset_angle", "calibrate"):
@@ -1843,11 +1855,20 @@ class Compiler:
             op, a = "set", [a[0], {"op": "plus", "args": [old, a[1]]}]
         if target.kind == "t":
             t.emit(ev.opStrings, ev.DUPLICATE, self.text(a[1], env), target.code)
-        elif op == "set":
-            t.emit(ev.opMoveF_F, real(self.number(a[1], env, logical=True)), target.code)
+            return
+        # Evaluate calls and sensor expressions before entering the critical section.
+        value = real(self.number(a[1], env, logical=True))
+        flag = self.assigned.get(a[0]) if a[0] not in env.values else None
+        if flag is not None:
+            # Publish value and flag together at the start of a VM timeslice.
+            t.emit(ev.opSleep)
+        if op == "set":
+            t.emit(ev.opMoveF_F, value, target.code)
         else:
-            # One instruction, so two stacks can count together.
-            t.emit(ev.opAddF, target.code, real(self.number(a[1], env, logical=True)), target.code)
+            t.emit(ev.opAddF, target.code, value, target.code)
+        if flag is not None:
+            t.emit(ev.opMove8_8, 1, flag)
+        if op == "change":
             self.checked(target.code)
 
     def adjust(self, op, a, env):
@@ -2297,6 +2318,9 @@ class Compiler:
         t.label("finish")
         for i in workers:
             t.emit(ev.opObject_Stop, i)
+        if self.sampler:
+            # Include faults published while stopping the other stacks.
+            self.jump(ev.opJr_True, "fault", self.pending)
         t.emit(ev.opSound, ev.BREAK)
         for p in "ABCD":
             if motors & bit(p):
@@ -2368,6 +2392,10 @@ class Compiler:
             heads += THREAD.pack(start + len(bodies), 0, 0, (local_bytes + 3) // 4 * 4)
             bodies += code + ev.opObject_End
         size = start + len(bodies)
+        if self.capture:
+            storage = [4 * (WORDS * 8 if kind == "t" else LIST_LIMIT) for kind, _, _ in self.lists.values()]
+            vm_bytes = self.space + sum((t._locals + 3) // 4 * 4 for t in self.threads)
+            self.capture.check_program(size, vm_bytes, storage)
         return IMAGE.pack(b"LEGO", size, VERSION, len(self.threads), (self.space + 3) // 4 * 4) + heads + bodies
 
 

@@ -201,21 +201,29 @@ def every(blocks):
 
 class SourceProgram(list):
     """Keep Python source with the parsed program."""
-    def __init__(self, stacks, source):
+    def __init__(self, stacks, source, shared=None):
         super().__init__(stacks)
         self.source = source
+        self.shared = shared
 
 
 def from_python(source, *, wrapper_module=None):
-    return SourceProgram(validate(stacks_of(source, wrapper_module=wrapper_module)), source)
+    reader = _reader(source, None, wrapper_module)
+    # Exclude function locals and temporary names introduced by lowering Python.
+    shared = frozenset(k for k in reader.assigned if isinstance(k, str))
+    return SourceProgram(validate(reader.stacks()), source, shared)
 
 
 def stacks_of(source, issues=None, *, wrapper_module=None):
     """Read the stacks without checking their values. With a list of issues, note refusals and go on."""
+    return _reader(source, issues, wrapper_module).stacks()
+
+
+def _reader(source, issues, wrapper_module):
     if len(source) > MAX_SOURCE_CHARS:
         raise ValueError("The lesson accepts up to 40,000 characters")
     try:
         tree = ast.parse(source)
     except SyntaxError as error:
         raise ValueError(f"Line {error.lineno} · {error.msg}") from None
-    return Reader(tree, issues, wrapper_module=wrapper_module).stacks()
+    return Reader(tree, issues, wrapper_module=wrapper_module)
