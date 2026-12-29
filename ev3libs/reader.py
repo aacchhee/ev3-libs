@@ -579,9 +579,9 @@ class Reader:
 
     # The order of work in a line
 
-    def ran(self, step, n, name, lists=()):
+    def ran(self, step, n, name, lists=None):
         """Note what a function that this line calls can read and change."""
-        self.places[id(step)] = step, n, *(seen_outside(names, lists) for names in self.effect(name))
+        self.places[id(step)] = step, n, *(seen_outside(names, lists or {}) for names in self.effect(name))
 
     def effect(self, name):
         """What a function can read and change: names, ROBOT, and its own lists as .name."""

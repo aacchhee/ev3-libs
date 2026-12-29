@@ -109,7 +109,8 @@ class Order(TestCase):
             try:
                 found = shown(source)
             except Refusal as error:
-                self.assertIn((error.code, error.params), (("StoreFirst", {}), ("Between", {}), ("ListUse", {"name": "in"})), line)
+                self.assertIn((error.code, error.params), (("StoreFirst", {}), ("Between", {}), ("ListUse", {"name": "in"})),
+                              line)
                 refused += 1
                 continue
             kept += 1
@@ -123,7 +124,8 @@ class Order(TestCase):
         self.assertGreater(kept, refused)
 
     def test_every_kind_of_line(self):
-        lines = {line.format(a, b) for line in LINES for a in (*READS, *RUNS) for b in ("x", "bump()", "s.pop()", "total()")}
+        lines = {line.format(a, b) for line in LINES for a in (*READS, *RUNS)
+                 for b in ("x", "bump()", "s.pop()", "total()")}
         kept, refused = self.compare(sorted(lines)[::PART])
         self.assertGreater(kept, refused)
 
@@ -141,6 +143,7 @@ class Order(TestCase):
         for line in ("x = add(x)", "x += add(2)", "x = x + bump()", "y = total() / len(s)", "s[0] = total()",
                      "x = s.pop() + s.pop()", "x = s.pop(-1) + 1", "s.append(len(s) + add(1))", "x = pure(x) + bump()",
                      "x = robot.distance(4, 'cm') - show(2)", "x = show(1) + show(2)", "s[y - 2] += add(1)",
+                     "x = robot.result('pure', x) + bump()",
                      "if robot.color() == 'red' and show(1) > 3:\n    x = 1", "t = [bump(), x]", "x, y = y, x"):
             with self.subTest(line=line):
                 from_python(START + line + "\n")
