@@ -1,5 +1,6 @@
 """EV3 lesson operations, their inputs and their hardware effects."""
 
+MAX_MARK = 16_777_215  # every code is exact in a lesson DATAF
 ROBOT_CALLS = {}
 
 
@@ -90,6 +91,7 @@ add("when", "hat", condition=True)
 add("receive", "hat", message="go")
 add("broadcast", message="go")
 add("broadcast_wait", message="go")
+add("mark", code=1)
 add("when_timer", "hat", seconds=1)
 
 add("wait", seconds=0.1)

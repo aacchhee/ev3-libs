@@ -22,7 +22,7 @@ from panel import COLORS as LIGHTS
 from rbf import IMAGE, THREAD, VERSION, Program
 from sensors import PortRequirements, BEACON, GROUPS, SOURCES, TOUCH
 
-from .operations import HELD, OPERATIONS
+from .operations import HELD, MAX_MARK, OPERATIONS
 from .language import parameters, validate
 from .loops import CALCULATES, pace
 from .machine import BINARY, BUTTONS, COLORS, MATH, PRINT_LINES, PRINT_WIDTH, SOUNDS, TESTS, power
@@ -332,13 +332,15 @@ class Compiler:
             if not set(capture.variables) <= recordable(program, kinds).keys():
                 raise ValueError("captureVariables")
             self.assigned = {name: self.share(1) for name in capture.variables}
-        self.threads = [self.stack(s) for s in self.stacks]
-        if self.hats:
-            self.threads.append(self.watcher())
+        self.capture = capture
         self.sampler = None
         if capture is not None:
             from .capture import Sampler
             self.sampler = Sampler(self, capture)
+        self.threads = [self.stack(s) for s in self.stacks]
+        if self.hats:
+            self.threads.append(self.watcher())
+        if self.sampler:
             self.threads.append(self.sampler.thread(self, Thread()))
         self.threads.insert(0, self.supervisor())
 
@@ -379,21 +381,21 @@ class Compiler:
     @contextmanager
     def alone(self, needed=True):
         """Keep other stacks out of a longer sequence. Whoever stops a stack asks here first."""
-        if needed and (self.many or self.assigned):
+        if needed and self.many:
             again = self.label()
             self.t.label(again)
             self.t.emit(ev.opSleep)
             self.jump(ev.opJr_True, again, self.lock)
             self.t.emit(ev.opMove8_8, 1, self.lock)
         yield
-        if needed and (self.many or self.assigned):
+        if needed and self.many:
             self.t.emit(ev.opMove8_8, 0, self.lock)
 
     @property
     def locks(self):
         """The lock is only taken where two stacks could disturb each other."""
         known = self.known
-        return bool(self.assigned) or known is None or any(map(self.contended, range(4))) or any(
+        return known is None or any(map(self.contended, range(4))) or any(
             len(users) > 1 for users in known.lists.values())
 
     def contended(self, port):
@@ -1799,6 +1801,10 @@ class Compiler:
                     if s is not self.hat:
                         t.emit(ev.opObject_Stop, self.ids[id(s)])
                         t.emit(ev.opMove8_8, 0, self.running[id(s)])
+        elif op == "mark":
+            code = self.integer(a[0], env, 1, MAX_MARK)
+            if self.sampler and self.sampler.plan.events:
+                self.sampler.mark(self, code)
         elif op == "reset_timer":
             t.emit(ev.opTimer_Read, self.timer)
         elif op in ("reset_angle", "calibrate"):
@@ -1852,13 +1858,15 @@ class Compiler:
         # Evaluate calls and sensor expressions before entering the critical section.
         value = real(self.number(a[1], env, logical=True))
         flag = self.assigned.get(a[0]) if a[0] not in env.values else None
-        with self.alone(flag is not None):
-            if op == "set":
-                t.emit(ev.opMoveF_F, value, target.code)
-            else:
-                t.emit(ev.opAddF, target.code, value, target.code)
-            if flag is not None:
-                t.emit(ev.opMove8_8, 1, flag)
+        if flag is not None:
+            # Publish value and flag together at the start of a VM timeslice.
+            t.emit(ev.opSleep)
+        if op == "set":
+            t.emit(ev.opMoveF_F, value, target.code)
+        else:
+            t.emit(ev.opAddF, target.code, value, target.code)
+        if flag is not None:
+            t.emit(ev.opMove8_8, 1, flag)
         if op == "change":
             self.checked(target.code)
 
@@ -2291,6 +2299,9 @@ class Compiler:
         t.label("finish")
         for i in workers:
             t.emit(ev.opObject_Stop, i)
+        if self.sampler:
+            # Include faults published while stopping the other stacks.
+            self.jump(ev.opJr_True, "fault", self.pending)
         t.emit(ev.opSound, ev.BREAK)
         for p in "ABCD":
             if motors & bit(p):
@@ -2362,6 +2373,10 @@ class Compiler:
             heads += THREAD.pack(start + len(bodies), 0, 0, (local_bytes + 3) // 4 * 4)
             bodies += code + ev.opObject_End
         size = start + len(bodies)
+        if self.capture:
+            storage = [4 * (WORDS * 8 if kind == "t" else LIST_LIMIT) for kind, _, _ in self.lists.values()]
+            vm_bytes = self.space + sum((t._locals + 3) // 4 * 4 for t in self.threads)
+            self.capture.check_program(size, vm_bytes, storage)
         return IMAGE.pack(b"LEGO", size, VERSION, len(self.threads), (self.space + 3) // 4 * 4) + heads + bodies
 
 

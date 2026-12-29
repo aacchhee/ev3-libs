@@ -4,7 +4,7 @@ import math
 import operator
 import random
 
-from .operations import HELD, NUMBERS, OPERATIONS
+from .operations import HELD, MAX_MARK, NUMBERS, OPERATIONS
 from .language import every, parameters, validate
 from .loops import CALCULATES, pace
 from .wording import TEXT_LIMIT, ascii_text, number_text
@@ -571,6 +571,8 @@ class Machine:
                 raise ValueError("List is full")
         elif op == "wait":
             return number(a[0], 0, 3600)
+        elif op == "mark":
+            d.log("mark", integer(a[0], 1, MAX_MARK))
         elif op == "reset_timer":
             self.timer = d.now
         elif op == "reset_angle":

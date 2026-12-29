@@ -108,3 +108,53 @@ state column costs four bytes per sample and up to 16 bytes per CSV row.
 Values use the EV3's single precision with nine significant decimal digits
 for round trips. The scan copies state with the time after reading the ports.
 Keep the original period and channel choices when comparing recordings.
+
+## Marking events
+
+Pass `events=True` to Capture, with or without variables. Use positive whole
+codes 1–16,777,215, all exactly representable in a lesson number. Keep a
+legend with the experiment. A marker records when software reaches the
+operation. Use a sensor to find out when the mechanism actually moves.
+
+```python
+lesson = Lesson.from_python("""
+position = 0.25
+robot.mark(7)
+robot.reset_timer()
+robot.mark(7)
+robot.wait(0.12)
+position += 0.5
+robot.mark(9)
+""")
+plan = Capture({"B": "degrees"}, period_ms=50, seconds=2,
+               variables=["position"], events=True)
+image = lesson.robot(capture=plan).compile()
+```
+
+The simulator shows markers in its ordinary output trace (first 500 effects).
+On a normal EV3 run the code is evaluated and checked without recording.
+With markers selected, the CSV starts with `elapsed_ms,event,event_seq`.
+Samples have two zeros. Events have a code, a sequence starting at one,
+empty physical readings and their own state. At equal milliseconds the sample
+comes first, then markers in sequence. The timestamps use the recording
+origin throughout timer resets. Completion counts include both kinds of row.
+
+Up to 1024 events fit, each using eight bytes plus four per selected variable.
+An extra marker stops the lesson with an incomplete recording. The recorder
+reserves all event rows even if none occur. The longest possible row buffer
+is sized from the wider of a sample and an event, including separators and
+a terminator. Extended recordings allow 256 KiB of the reserve for two
+copies of the program, thread storage and lesson lists. The rest covers
+system and allocation overhead. The stock VM runs the bounded marker append
+without yielding after SLEEP and publishes the count last. The supervisor
+merges both buffers after stopping motors.
+
+**Bench protocol.** On stock firmware, check free space before and after a
+short stationary run. Compare two back-to-back marks, a timer reset and a
+final mark with the saved sequence. Repeat with two stacks, then a 121-stop
+scan. Compare intervals and drift with an external clock at 10 and 50 ms.
+Check maximum channel width and the low-space refusal. With wheels raised
+and an independent stop available, verify motor cut-off before a long flush,
+at the time limit, on overflow and on Stop. Interrupt a transfer and retry
+after reconnecting. Back during a write must leave an incomplete file.
+These timing, memory and physical stop checks still require a real brick.
