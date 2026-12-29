@@ -53,6 +53,22 @@ def refuse(n, message, code="Statement", **params):
     raise Refusal(n.lineno, message, code, **params)
 
 
+def event_initializers(program):
+    """The first Start supplies leading numeric settings before event polling.
+
+    Never move a calculation, a later stack or an assignment past another
+    instruction. Keep the original stack identity so only it skips the prefix.
+    """
+    start = next((s for s in program if s["op"] == "start"), None)
+    prefix = []
+    if start is not None and any(s["op"].startswith("when") for s in program):
+        for b in start["body"]:
+            if b["op"] != "set" or type(b["args"][1]) not in (int, float):
+                break
+            prefix.append(b)
+    return start, prefix
+
+
 def node(op, *args, body=None, otherwise=None):
     b = {"op": op, "args": list(args)}
     if body is not None:
@@ -380,8 +396,15 @@ class Reader:
         out = [b for fn, block in out for b in ([block] if block else []) + read.get(fn, [])]
         spoken = [n for n in flat if not isinstance(n, (ast.Import, ast.ImportFrom)) and not (
             isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
-        if spoken or self.first or not out:
-            out.insert(0, Located(node("start", body=self.first + start)))
+        if spoken or not out or (self.first and not any(s["op"] == "start" for s in out)):
+            out.insert(0, Located(node("start", body=start)))
+        elif self.first:
+            # A generated print flush belongs after the explicit Start body.
+            next(s for s in out if s["op"] == "start")["body"].extend(start)
+        if self.first:
+            # Compiler helpers must not hide numeric settings from event checks.
+            first, prefix = event_initializers(out)
+            first["body"][len(prefix):len(prefix)] = self.first
         return out
 
     def hat(self, n):

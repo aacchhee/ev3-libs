@@ -194,6 +194,16 @@ with robot.when_timer(beats / tempo):
         self.assertAlmostEqual(times[0], .5, delta=.021)
         self.assertEqual(result["variables"]["tempo"], 60)
 
+    def test_synthetic_helpers_leave_initial_settings_first(self):
+        for extra in ("x = [1, 2][n - 1]", "print(2, end='')"):
+            for opening in ("n = 2\n", "with robot.start():\n    n = 2\n    "):
+                with self.subTest(extra=extra, opening=opening):
+                    source = opening + extra + "\nwith robot.when_timer(1 / n):\n    robot.write('go', 2)"
+                    lesson = Lesson.from_python(source)
+                    self.assertTrue(lesson.compile())
+                    events = lesson.simulate(seconds=.6)["events"]
+                    self.assertEqual(len([e for e in events if e[1] == "write" and "go" in e]), 1)
+
     def test_only_the_first_start_supplies_event_initializers(self):
         lesson = Lesson.from_python("""with robot.start():
     tempo = 120

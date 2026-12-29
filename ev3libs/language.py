@@ -7,7 +7,7 @@ import re
 from textwrap import indent
 
 from .operations import OPERATIONS
-from .reader import VALUES, Located, Reader
+from .reader import VALUES, Located, Reader, event_initializers
 
 
 MAX_SOURCE_CHARS = 40000
@@ -188,22 +188,6 @@ def tidy(text):
 
 def suite(body):
     return indent("\n".join(map(render, body)) or "pass", "    ")
-
-
-def event_initializers(program):
-    """The first Start supplies leading numeric settings before event polling.
-
-    Never move a calculation, a later stack or an assignment past another
-    instruction. Keep the original stack identity so only it skips the prefix.
-    """
-    start = next((s for s in program if s["op"] == "start"), None)
-    prefix = []
-    if start is not None and any(s["op"].startswith("when") for s in program):
-        for b in start["body"]:
-            if b["op"] != "set" or type(b["args"][1]) not in (int, float):
-                break
-            prefix.append(b)
-    return start, prefix
 
 
 def every(blocks):
