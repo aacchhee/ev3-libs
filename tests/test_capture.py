@@ -213,6 +213,45 @@ robot.mark(9)"""
         self.assertTrue(Lesson.from_python(source).compile())
         self.assertEqual([e[2] for e in Lesson.from_python(source).simulate()["events"]], [7, 7, 8, 9])
 
+    def test_recorded_start_settings_are_ready_for_parallel_stacks(self):
+        source = """with robot.start():
+    code = 2
+    tempo_bpm = 90
+with robot.start():
+    robot.mark(code)
+    robot.wait(60 / tempo_bpm)
+    robot.mark(3)"""
+        plain = self.record(source, events=True, period_ms=300, seconds=2)
+        tracked = self.record(source, events=True, period_ms=300, seconds=2,
+                              variables=["code", "tempo_bpm"])
+        self.assertEqual([row.rsplit(",", 2)[0] for row in tracked], plain)
+        self.assertEqual(tracked[1], "0,0,0,0,,")
+        self.assertEqual(tracked[2], "1,2,1,,2,90")
+        self.assertEqual(tracked[-1], "668,3,2,,2,90")
+
+    def test_concurrent_marker_and_snapshot_read_the_same_variable(self):
+        rows = self.record("""with robot.start():
+    robot.wait(.1)
+    x = 1
+    robot.mark(x)
+with robot.start():
+    robot.wait(.1)
+    x = 2
+    robot.mark(x)""", events=True, variables=["x"])
+        marks = [row.split(",") for row in rows[1:] if row.split(",")[1] != "0"]
+        self.assertEqual(len(marks), 2)
+        for row in marks:
+            self.assertEqual(row[1], row[-1])
+
+    def test_recording_calculated_settings_does_not_delay_publication(self):
+        source = """with robot.start():
+    tempo_bpm = 45 * 2
+with robot.start():
+    robot.wait(60 / tempo_bpm)
+    robot.mark(3)"""
+        rows = self.record(source, events=True, period_ms=300, seconds=2, variables=["tempo_bpm"])
+        self.assertEqual(rows[-1], "668,3,1,,90")
+
     def test_parallel_and_scan(self):
         rows = self.record("""with robot.start():
     for _ in range(50):

@@ -375,12 +375,11 @@ class Sampler:
     def mark(self, c, code):
         """One non-yielding append, including timestamp, state and sequence.
 
-        SLEEP starts a fresh 200-instruction stock VM timeslice. Even with eight
+        The caller starts a fresh 200-instruction VM timeslice. Even with eight
         variables this section uses fewer than 50 instructions. No sensor, file,
         allocation or waiting operation can suspend the writer. Publish last.
         """
         t, elapsed = c.t, c.t.take(4)
-        t.emit(ev.opSleep)
         t.emit(ev.opTimer_Read, elapsed)
         t.emit(ev.opSub32, elapsed, self.start, elapsed)
         t.jump(ev.opJr_Gteq32, "asleep", elapsed, self.plan.duration)
@@ -389,6 +388,9 @@ class Sampler:
         for handle, value in zip(self.marks, values, strict=True):
             t.emit(ev.opArray_Write, handle, self.emitted, value)
         t.emit(ev.opAdd32, self.emitted, 1, self.emitted)
+        if self.states:
+            # Let a simultaneous scan take its snapshot before the next statement.
+            t.emit(ev.opSleep)
 
     def begin(self, c):
         t = c.t

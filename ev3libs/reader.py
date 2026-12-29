@@ -57,14 +57,17 @@ LIST_LIMIT = 1000
 
 
 def event_initializers(program):
-    """The first Start supplies leading literal settings before event polling.
+    """The first Start supplies literal settings before other stacks run.
 
     Never move a calculation, a later stack or an assignment past another
     instruction. Keep the original stack identity so only it skips the prefix.
     """
     start = next((s for s in program if s["op"] == "start"), None)
     prefix = []
-    if start is not None and any(s["op"].startswith("when") for s in program):
+    # Recording a shared variable can yield before publishing its value.
+    # A second Start must see settings just as an event condition would.
+    if start is not None and any(s["op"].startswith("when") or
+                                 (s["op"] == "start" and s is not start) for s in program):
         sizes = {}
         for b in start["body"]:
             op, args = b["op"], b["args"]

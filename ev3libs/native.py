@@ -1803,8 +1803,16 @@ class Compiler:
                         t.emit(ev.opObject_Stop, self.ids[id(s)])
                         t.emit(ev.opMove8_8, 0, self.running[id(s)])
         elif op == "mark":
+            recording = self.sampler and self.sampler.plan.events
+            # Read a direct variable in the same timeslice as the snapshot.
+            # Arbitrary expressions can suspend, so evaluate those first.
+            direct = isinstance(a[0], dict) and a[0]["op"] == "variable"
+            if recording and direct:
+                t.emit(ev.opSleep)
             code = self.integer(a[0], env, 1, MAX_MARK)
-            if self.sampler and self.sampler.plan.events:
+            if recording:
+                if not direct:
+                    t.emit(ev.opSleep)
                 self.sampler.mark(self, code)
         elif op == "reset_timer":
             t.emit(ev.opTimer_Read, self.timer)
@@ -1856,12 +1864,11 @@ class Compiler:
         if target.kind == "t":
             t.emit(ev.opStrings, ev.DUPLICATE, self.text(a[1], env), target.code)
             return
-        # Evaluate calls and sensor expressions before entering the critical section.
+        # Evaluate the right hand side before writing the shared value.
         value = real(self.number(a[1], env, logical=True))
         flag = self.assigned.get(a[0]) if a[0] not in env.values else None
-        if flag is not None:
-            # Publish value and flag together at the start of a VM timeslice.
-            t.emit(ev.opSleep)
+        # Never yield just because a variable is recorded. Publish the first
+        # assignment only after storing the value. Later writes are atomic.
         if op == "set":
             t.emit(ev.opMoveF_F, value, target.code)
         else:
@@ -2264,8 +2271,11 @@ class Compiler:
         t = self.t = Thread()
         t.emit(ev.opMove8_8, MAGIC, ev.GVX(0))
         self.prepare()
+        if self.sampler:
+            # Take the baseline before the first assignment, even with events.
+            self.sampler.begin(self)
         for b in self.initializers:
-            # This prefix contains only checked literals. No workers run yet.
+            # No student stack can observe a partially initialized setting.
             op, args = b["op"], b["args"]
             try:
                 with self.scratch():
@@ -2281,8 +2291,6 @@ class Compiler:
                             t.emit(ev.opAdd32, size, 1, size)
             except (ValueError, TypeError) as error:
                 raise self.at(error, b)
-        if self.sampler:
-            self.sampler.begin(self)
         for s in self.stacks:
             if s["op"] == "start":
                 t.emit(ev.opMove8_8, 1, self.running[id(s)])
