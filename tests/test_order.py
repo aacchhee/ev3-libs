@@ -194,6 +194,17 @@ with robot.when_timer(beats / tempo):
         self.assertAlmostEqual(times[0], .5, delta=.021)
         self.assertEqual(result["variables"]["tempo"], 60)
 
+    def test_first_poll_can_read_literal_lists(self):
+        for literal, expected in (("[1, 2]", "2"), ("['x', 'y']", "'y'"), ("[False, True]", "True")):
+            source = f"""n = 2
+with robot.when(n == 2 and {literal}[n - 1] == {expected}):
+    robot.write('yes', 1)"""
+            with self.subTest(literal=literal):
+                lesson = Lesson.from_python(source)
+                self.assertTrue(lesson.compile())
+                events = lesson.simulate(seconds=.1)["events"]
+                self.assertEqual(len([e for e in events if e[1] == "write" and "yes" in e]), 1)
+
     def test_synthetic_helpers_leave_initial_settings_first(self):
         for extra in ("x = [1, 2][n - 1]", "print(2, end='')"):
             for opening in ("n = 2\n", "with robot.start():\n    n = 2\n    "):

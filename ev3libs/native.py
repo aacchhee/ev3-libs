@@ -22,6 +22,7 @@ from panel import COLORS as LIGHTS
 from rbf import IMAGE, THREAD, VERSION, Program
 from sensors import PortRequirements, BEACON, GROUPS, SOURCES, TOUCH
 
+from .reader import LIST_LIMIT
 from .operations import HELD, OPERATIONS
 from .language import event_initializers, parameters, validate
 from .loops import CALCULATES, pace
@@ -31,7 +32,6 @@ from .wording import TEXT_LIMIT, ascii_text, number_text
 EV3_KEYS = {"up": 1, "center": 2, "down": 3, "right": 4, "left": 5}
 TEXT_BYTES = TEXT_LIMIT + 2         # terminator, then a multiple of four
 WORDS = TEXT_BYTES // 4
-LIST_LIMIT = 1000
 FOREVER = 1_000_000_000             # ms, more than eleven days
 SYNC_LIMIT = 21_000_000             # the firmware multiplies this by up to 100
 STALL_MS = 1000
@@ -2244,7 +2244,22 @@ class Compiler:
         t.emit(ev.opMove8_8, MAGIC, ev.GVX(0))
         self.prepare()
         for b in self.initializers:
-            self.assign("set", b["args"], Scope({}, {}, ()))
+            # This prefix contains only checked literals. No workers run yet.
+            op, args = b["op"], b["args"]
+            try:
+                with self.scratch():
+                    env = Scope({}, {}, ())
+                    if op == "set":
+                        self.assign(op, args, env)
+                    else:
+                        size = self.lists[args[-1]][2]
+                        if op == "delete_all":
+                            t.emit(ev.opMove32_32, 0, size)
+                        else:
+                            self.store(args[1], size, self.element(args[1], args[0], env))
+                            t.emit(ev.opAdd32, size, 1, size)
+            except (ValueError, TypeError) as error:
+                raise self.at(error, b)
         if self.sampler:
             self.sampler.begin(self)
         for s in self.stacks:

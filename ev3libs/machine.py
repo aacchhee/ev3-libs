@@ -4,6 +4,7 @@ import math
 import operator
 import random
 
+from .reader import LIST_LIMIT
 from .operations import HELD, NUMBERS, OPERATIONS
 from .language import event_initializers, every, parameters, validate
 from .loops import CALCULATES, pace
@@ -567,7 +568,7 @@ class Machine:
                 items.pop(self.position(a[0], len(items)) - 1)
             else:
                 items[self.position(a[0], len(items)) - 1] = a[2]
-            if len(items) > 1000:
+            if len(items) > LIST_LIMIT:
                 raise ValueError("List is full")
         elif op == "wait":
             return number(a[0], 0, 3600)
@@ -758,7 +759,7 @@ class Machine:
         hats = [s for s in self.program if s["op"] not in ("start", "define", "receive")]
         first, prefix = event_initializers(self.program)
         for b in prefix:
-            self.effect("set", b["args"], {})
+            self.effect(b["op"], b["args"], {})
         for s in self.program:
             if s["op"] == "start":
                 self.spawn(s, len(prefix) if s is first else 0)

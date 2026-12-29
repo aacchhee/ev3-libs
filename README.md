@@ -19,7 +19,7 @@ From the root of this checkout, install the matching library with
 python -m pip install .
 ```
 
-The first Start stack assigns its leading numeric constants
+The first Start stack assigns its leading constants and fills literal lists
 before the first event check. This lets a timer event use a value such as
 the initial tempo. A calculation, wait or other instruction ends this
 initialization. The remaining steps run alongside the event handlers.

@@ -53,8 +53,11 @@ def refuse(n, message, code="Statement", **params):
     raise Refusal(n.lineno, message, code, **params)
 
 
+LIST_LIMIT = 1000
+
+
 def event_initializers(program):
-    """The first Start supplies leading numeric settings before event polling.
+    """The first Start supplies leading literal settings before event polling.
 
     Never move a calculation, a later stack or an assignment past another
     instruction. Keep the original stack identity so only it skips the prefix.
@@ -62,9 +65,20 @@ def event_initializers(program):
     start = next((s for s in program if s["op"] == "start"), None)
     prefix = []
     if start is not None and any(s["op"].startswith("when") for s in program):
+        sizes = {}
         for b in start["body"]:
-            if b["op"] != "set" or type(b["args"][1]) not in (int, float):
+            op, args = b["op"], b["args"]
+            if op not in ("set", "delete_all", "append") or any(isinstance(v, dict) for v in args):
                 break
+            # Literal lists must be ready when a condition first reads them.
+            # Leave any overflowing append to the normal runtime error path.
+            if op == "delete_all":
+                sizes[args[0]] = 0
+            elif op == "append":
+                name = args[1]
+                sizes[name] = sizes.get(name, 0) + 1
+                if sizes[name] > LIST_LIMIT:
+                    break
             prefix.append(b)
     return start, prefix
 
