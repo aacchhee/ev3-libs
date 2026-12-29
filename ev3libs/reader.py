@@ -53,6 +53,39 @@ def refuse(n, message, code="Statement", **params):
     raise Refusal(n.lineno, message, code, **params)
 
 
+LIST_LIMIT = 1000
+
+
+def event_initializers(program):
+    """The first Start supplies literal settings before other stacks run.
+
+    Never move a calculation, a later stack or an assignment past another
+    instruction. Keep the original stack identity so only it skips the prefix.
+    """
+    start = next((s for s in program if s["op"] == "start"), None)
+    prefix = []
+    # Recording a shared variable can yield before publishing its value.
+    # A second Start must see settings just as an event condition would.
+    if start is not None and any(s["op"].startswith("when") or
+                                 (s["op"] == "start" and s is not start) for s in program):
+        sizes = {}
+        for b in start["body"]:
+            op, args = b["op"], b["args"]
+            if op not in ("set", "delete_all", "append") or any(isinstance(v, dict) for v in args):
+                break
+            # Literal lists must be ready when a condition first reads them.
+            # Leave any overflowing append to the normal runtime error path.
+            if op == "delete_all":
+                sizes[args[0]] = 0
+            elif op == "append":
+                name = args[1]
+                sizes[name] = sizes.get(name, 0) + 1
+                if sizes[name] > LIST_LIMIT:
+                    break
+            prefix.append(b)
+    return start, prefix
+
+
 def node(op, *args, body=None, otherwise=None):
     b = {"op": op, "args": list(args)}
     if body is not None:
@@ -380,8 +413,15 @@ class Reader:
         out = [b for fn, block in out for b in ([block] if block else []) + read.get(fn, [])]
         spoken = [n for n in flat if not isinstance(n, (ast.Import, ast.ImportFrom)) and not (
             isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant))]
-        if spoken or self.first or not out:
-            out.insert(0, Located(node("start", body=self.first + start)))
+        if spoken or not out or (self.first and not any(s["op"] == "start" for s in out)):
+            out.insert(0, Located(node("start", body=start)))
+        elif self.first:
+            # A generated print flush belongs after the explicit Start body.
+            next(s for s in out if s["op"] == "start")["body"].extend(start)
+        if self.first:
+            # Compiler helpers must not hide numeric settings from event checks.
+            first, prefix = event_initializers(out)
+            first["body"][len(prefix):len(prefix)] = self.first
         return out
 
     def hat(self, n):

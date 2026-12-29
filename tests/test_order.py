@@ -178,6 +178,58 @@ class Names(TestCase):
 
 
 class Events(TestCase):
+    def test_first_poll_sees_initial_numbers_but_not_later_steps(self):
+        source = """beats = 60
+tempo = 120
+robot.wait(1)
+tempo = 60
+with robot.when_timer(beats / tempo):
+    robot.write('go', 2)
+"""
+        lesson = Lesson.from_python(source)
+        self.assertTrue(lesson.compile())
+        result = lesson.simulate(seconds=1.1)
+        times = [e[0] for e in result["events"] if e[1] == "write"]
+        self.assertEqual(len(times), 1)
+        self.assertAlmostEqual(times[0], .5, delta=.021)
+        self.assertEqual(result["variables"]["tempo"], 60)
+
+    def test_first_poll_can_read_literal_lists(self):
+        for literal, expected in (("[1, 2]", "2"), ("['x', 'y']", "'y'"), ("[False, True]", "True")):
+            source = f"""n = 2
+with robot.when(n == 2 and {literal}[n - 1] == {expected}):
+    robot.write('yes', 1)"""
+            with self.subTest(literal=literal):
+                lesson = Lesson.from_python(source)
+                self.assertTrue(lesson.compile())
+                events = lesson.simulate(seconds=.1)["events"]
+                self.assertEqual(len([e for e in events if e[1] == "write" and "yes" in e]), 1)
+
+    def test_synthetic_helpers_leave_initial_settings_first(self):
+        for extra in ("x = [1, 2][n - 1]", "print(2, end='')"):
+            for opening in ("n = 2\n", "with robot.start():\n    n = 2\n    "):
+                with self.subTest(extra=extra, opening=opening):
+                    source = opening + extra + "\nwith robot.when_timer(1 / n):\n    robot.write('go', 2)"
+                    lesson = Lesson.from_python(source)
+                    self.assertTrue(lesson.compile())
+                    events = lesson.simulate(seconds=.6)["events"]
+                    self.assertEqual(len([e for e in events if e[1] == "write" and "go" in e]), 1)
+
+    def test_only_the_first_start_supplies_event_initializers(self):
+        lesson = Lesson.from_python("""with robot.start():
+    tempo = 120
+    robot.wait(1)
+with robot.start():
+    score = 7
+    score += 1
+with robot.when_timer(60 / tempo):
+    robot.write(score, 2)
+""")
+        self.assertTrue(lesson.compile())
+        result = lesson.simulate(seconds=.7)
+        self.assertEqual(result["variables"]["score"], 8)
+        self.assertEqual(len([e for e in result["events"] if e[1] == "write"]), 1)
+
     def test_a_function_can_be_the_condition_of_an_event(self):
         for function, event in (
                 ("def big():\n    global n\n    n += 1\n    return n > 3\n", "when(big())"),
