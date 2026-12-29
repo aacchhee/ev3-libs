@@ -92,3 +92,19 @@ bytes with the brick file. Test full storage, Back, unplugging a sensor and
 disconnecting Bluetooth after launch. Test motion only with wheels raised,
 a bounded motor command and an independent stop plan. Measure motor cut-off
 and late samples with all channels selected before testing on the floor.
+
+## Recording lesson variables
+
+Use `recordable(lesson.program)` from `ev3libs.capture` to see the shared
+numbers and flags and their CSV headings. For example, with the lesson
+`gain = 0.125` followed by `robot.wait(2)`, pass
+`Capture({"C": "degrees"}, variables=["gain"])` to `lesson.robot`.
+The heading is `elapsed_ms,C_deg,v_gain`. The baseline ends with a comma.
+A blank means no assignment yet. Zero and false both write 0, true writes 1.
+
+Choose up to eight distinct ASCII lesson identifiers (40 characters each).
+Function arguments, Python locals, text and lists are unavailable. Each
+state column costs four bytes per sample and up to 16 bytes per CSV row.
+Values use the EV3's single precision with nine significant decimal digits
+for round trips. The scan copies state with the time after reading the ports.
+Keep the original period and channel choices when comparing recordings.

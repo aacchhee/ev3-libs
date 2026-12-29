@@ -326,6 +326,12 @@ class Compiler:
         self.printed = self.share(4)        # lines that print() has filled
         self.t = None
         self.step, self.block, self.hat = 1, None, None
+        self.assigned = {}
+        if capture and capture.variables:
+            from .capture import recordable
+            if not set(capture.variables) <= recordable(program, kinds).keys():
+                raise ValueError("captureVariables")
+            self.assigned = {name: self.share(1) for name in capture.variables}
         self.threads = [self.stack(s) for s in self.stacks]
         if self.hats:
             self.threads.append(self.watcher())
@@ -373,21 +379,21 @@ class Compiler:
     @contextmanager
     def alone(self, needed=True):
         """Keep other stacks out of a longer sequence. Whoever stops a stack asks here first."""
-        if needed and self.many:
+        if needed and (self.many or self.assigned):
             again = self.label()
             self.t.label(again)
             self.t.emit(ev.opSleep)
             self.jump(ev.opJr_True, again, self.lock)
             self.t.emit(ev.opMove8_8, 1, self.lock)
         yield
-        if needed and self.many:
+        if needed and (self.many or self.assigned):
             self.t.emit(ev.opMove8_8, 0, self.lock)
 
     @property
     def locks(self):
         """The lock is only taken where two stacks could disturb each other."""
         known = self.known
-        return known is None or any(map(self.contended, range(4))) or any(
+        return bool(self.assigned) or known is None or any(map(self.contended, range(4))) or any(
             len(users) > 1 for users in known.lists.values())
 
     def contended(self, port):
@@ -1842,11 +1848,18 @@ class Compiler:
             op, a = "set", [a[0], {"op": "plus", "args": [old, a[1]]}]
         if target.kind == "t":
             t.emit(ev.opStrings, ev.DUPLICATE, self.text(a[1], env), target.code)
-        elif op == "set":
-            t.emit(ev.opMoveF_F, real(self.number(a[1], env, logical=True)), target.code)
-        else:
-            # One instruction, so two stacks can count together.
-            t.emit(ev.opAddF, target.code, real(self.number(a[1], env, logical=True)), target.code)
+            return
+        # Evaluate calls and sensor expressions before entering the critical section.
+        value = real(self.number(a[1], env, logical=True))
+        flag = self.assigned.get(a[0]) if a[0] not in env.values else None
+        with self.alone(flag is not None):
+            if op == "set":
+                t.emit(ev.opMoveF_F, value, target.code)
+            else:
+                t.emit(ev.opAddF, target.code, value, target.code)
+            if flag is not None:
+                t.emit(ev.opMove8_8, 1, flag)
+        if op == "change":
             self.checked(target.code)
 
     def adjust(self, op, a, env):

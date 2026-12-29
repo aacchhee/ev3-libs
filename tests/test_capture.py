@@ -126,3 +126,48 @@ class Retrieval(TestCase):
         for data in (b"0,1\n", b"0,-1\n0,2\n", b"0,3\n5,=1\n", b"0,3\n5,6", b"0,3,4\n5,6\n"):
             with self.assertRaises(OSError):
                 download_csv(recorded(b"elapsed_ms,A_deg\n" + data, 2), NAME)
+
+
+class State(TestCase):
+    def test_shared_scalars_only(self):
+        from ev3libs.capture import recordable
+
+        lesson = Lesson.from_python("""def pause(length):
+    local = length * 2
+    robot.wait(local)
+gain = 0.125
+enabled = False
+title = 'sensor'
+ø = 2
+pause(gain)
+""")
+        self.assertEqual(recordable(lesson.program), {"gain": "v_gain", "enabled": "v_enabled"})
+        for names in (["length"], ["local"], ["title"], ["ø"], ["renamed"], ["gain", "gain"],
+                      ["gain,"], ["1"], [None], "gain", ["g" + str(i) for i in range(9)]):
+            with self.subTest(names=names), self.assertRaisesRegex(ValueError, "captureVariables"):
+                lesson.robot(capture=Capture({"A": "speed"}, variables=names))
+
+    def test_all_channels_and_float_precision(self):
+        channels = dict.fromkeys("ABCD", "both") | dict.fromkeys("1234", "rgb")
+        names = ["x" * 39 + str(i) for i in range(8)]
+        plan = Capture(channels, 50, 600, variables=names)
+        self.assertEqual(plan.buffer_bytes, (52 + 32) * plan.rows)
+        self.assertGreaterEqual(plan.row_bytes, 5 * 12 + 16 * 7 + 8 * len("-1.23456789e-38,"))
+        code = "\n".join(f"{name} = 0.25" for name in names)
+        image = Lesson.from_python(code).robot(capture=plan).compile()
+        self.assertIn(plan.header.encode(), image)
+        self.assertIn(ev.opStrings + ev.VALUE_FORMATTED, image)
+        self.assertIn(b"%.9g\n", image)
+        with self.assertRaisesRegex(ValueError, "captureSpace"):
+            Capture(channels, 50, 1200, variables=names)
+
+    def test_transfer_state_and_missingness(self):
+        header = b"elapsed_ms,C_speed_pct,v_ratio,v_on\n"
+        data = header + b"0,-20,,\n21,0,-0.125,0\n40,4,1e-05,1\n"
+        self.assertEqual(download_csv(recorded(data, 3), NAME).encode(), data)
+        for bad in (b"40,4,,1", b"40,4,0,", b"40,4,nan,0", b"40,4,1e999,1", b"40,4, 1,0"):
+            with self.assertRaises(OSError):
+                download_csv(recorded(data.replace(b"40,4,1e-05,1", bad), 3), NAME)
+        for key in (b"v_1x", b"v_on", b"v_", b"p4_fake", b"v_foo!"):
+            with self.assertRaises(OSError):
+                download_csv(recorded(data.replace(b"v_ratio", key), 3), NAME)
