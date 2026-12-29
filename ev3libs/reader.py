@@ -27,6 +27,8 @@ LIBRARIES = {
 }
 METHODS = ("append", "clear", "copy", "count", "extend", "index", "insert", "pop", "remove", "reverse", "sort")
 LARGEST = 1_000_000_000         # stands in for infinity
+CHANGED = None                  # the part of a line that is about the thing the line changes
+ROBOT = "*"                     # what the motors, sensors, screen and sounds do, in "The order of work in a line"
 ABSENT = {ast.ClassDef: "class", ast.Try: "try", ast.Raise: "raise", ast.Assert: "assert", ast.Dict: "{ }",
           ast.DictComp: "{ }", ast.Set: "{ }", ast.SetComp: "{ }", ast.Lambda: "lambda", ast.Yield: "yield",
           ast.YieldFrom: "yield", ast.Await: "await", ast.AsyncFunctionDef: "async",
@@ -160,8 +162,11 @@ class Reader:
         self.functions, self.variants, self.wanted = {}, {}, []
         self.first = []         # lists that the program needs from the start
         self.before = None      # steps that prepare a value of the current statement
-        self.places = {}        # where the calls stand that do more than give a value
-        self.effects = {}       # what each function changes
+        self.places = {}        # what the functions in a line read and change
+        self.effects = None     # what each function reads and changes
+        self.parts = {}         # which part of a line each step and value was made from
+        self.instead = {}       # parts that the reader made to stand for others
+        self.made = set()       # names that the reader gave
         self.waiting = None     # text that print(end="") has not finished
         self.used = {x.id for x in ast.walk(tree) if isinstance(x, ast.Name)} | {
             x.name for x in ast.walk(tree) if isinstance(x, ast.FunctionDef)} | {
@@ -180,18 +185,38 @@ class Reader:
                 self.functions[n.name] = n
         self.lists, self.texts = set(), set()
         self.answers = {name: self.answer(fn) for name, fn in self.functions.items()}
-        self.assigned = {}      # name -> everything it is set to
+        self.inside = {}        # id(name in a function) -> the function and the name, if it is not the lesson's
+        for fn in self.functions.values():
+            for x in ast.walk(fn):
+                if isinstance(x, ast.Name) and self.own_name(fn, x.id):
+                    self.inside[id(x)] = fn.name, x.id
+        # What each name is set to. An input also gets a value from outside.
+        self.assigned = {(fn.name, a.arg): [a] for fn in self.functions.values() for a in fn.args.args}
         for n in ast.walk(tree):
             if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.For, ast.comprehension)):
                 targets = n.targets if isinstance(n, ast.Assign) else [n.target]
                 for t in targets:
                     for x in ast.walk(t):
                         if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store):
-                            self.assigned.setdefault(x.id, []).append(n)
+                            self.assigned.setdefault(self.key(x), []).append(n)
         self.survey(tree)
         outside = [n for n in body if not isinstance(n, ast.FunctionDef)]
         self.outside = {fn: names_in(*outside, *(f for f in self.functions.values() if f is not fn))
                         for fn in self.functions.values()}
+
+    @staticmethod
+    def own_name(fn, name):
+        """Does this name in a function stand for an input or a variable of its own?"""
+        return name in [a.arg for a in fn.args.args] or name in stored_in(fn) and name not in shared_in(fn)
+
+    def key(self, n):
+        """What a name stands for: size in a function can be another thing than size outside."""
+        return self.inside.get(id(n), n.id)
+
+    def variable(self, name):
+        """Does something in the lesson have this name as a variable?"""
+        return any(name == (key if isinstance(key, str) else key[1]) and not all(isinstance(x, ast.arg) for x in found)
+                   for key, found in self.assigned.items())
 
     # The outline of the program
 
@@ -279,7 +304,7 @@ class Reader:
                 if isinstance(n, ast.Assign) and self.joined(n.value):
                     self.lists.update(t.id for t in n.targets if isinstance(t, ast.Name))
                 if isinstance(n, ast.Assign) and self.is_text(n.value):
-                    self.texts.update(t.id for t in n.targets if isinstance(t, ast.Name))
+                    self.texts.update(self.key(t) for t in n.targets if isinstance(t, ast.Name))
             if before == (len(self.texts), len(self.lists)):
                 break
 
@@ -292,7 +317,7 @@ class Reader:
         if isinstance(n, ast.Constant):
             return isinstance(n.value, str)
         if isinstance(n, ast.Name):
-            return n.id in self.texts
+            return self.key(n) in self.texts
         if isinstance(n, ast.BinOp):
             return isinstance(n.op, (ast.Add, ast.Mult)) and (self.is_text(n.left) or self.is_text(n.right))
         if isinstance(n, ast.IfExp):
@@ -310,6 +335,7 @@ class Reader:
             i += 1
             name = f"{base[:26]}_{i}"
         self.used.add(name)
+        self.made.add(name)
         return name
 
     def stacks(self):
@@ -381,7 +407,7 @@ class Reader:
 
     def place(self, fn, lists=(), values=()):
         """Names a function sets are its own, unless it says global."""
-        shared = {name for n in ast.walk(fn) if isinstance(n, (ast.Global, ast.Nonlocal)) for name in n.names}
+        shared = shared_in(fn)
         renamed = {}
         for name in dict.fromkeys(stored_in(fn)):
             if name in shared or name in self.inputs(fn):
@@ -397,9 +423,9 @@ class Reader:
         key = fn.name, name
         if key not in self.variants:
             self.variants[key] = self.fresh(f"{fn.name[:14]}_{name[:13]}")
-            for group in (self.lists, self.texts):
-                if name in group:
-                    group.add(self.variants[key])
+            self.made.discard(self.variants[key])
+            if name in self.lists:
+                self.lists.add(self.variants[key])
         return self.variants[key]
 
     @staticmethod
@@ -438,7 +464,8 @@ class Reader:
                 found.update((source.id, "list") for source in sources if isinstance(source, ast.Name))
             elif isinstance(n, ast.Compare) and isinstance(n.ops[0], (ast.Eq, ast.NotEq)):
                 for a, v in ((n.left, n.comparators[0]), (n.comparators[0], n.left)):
-                    if self.numbered(a) and isinstance(v, ast.Name) and v.id not in self.assigned:
+                    if self.numbered(a) and isinstance(v, ast.Name) and all(
+                            isinstance(x, ast.arg) for x in self.assigned.get(self.key(v), ())):
                         found[v.id] = "word"
             elif isinstance(n, ast.Compare) and isinstance(n.ops[0], (ast.In, ast.NotIn)):
                 if isinstance(n.comparators[0], ast.Name):
@@ -547,57 +574,226 @@ class Reader:
         while values:
             packed = node("args", values.pop(), packed)
         call = node("result" if value else "call", name, packed)
-        changed = self.effect(fn)
-        if changed is not None:
-            self.places[id(call)] = call, n, changed | names_in(*given.values())
+        self.ran(call, n, fn.name, {name: source for name, kind, source in key if kind == "list"})
         return call
 
-    def effect(self, fn):
-        """The names outside that a function can change, or None if it only gives a value."""
-        if fn.name not in self.effects:
-            self.effects[fn.name] = None        # if it calls itself, that adds nothing
-            nodes = [x for b in fn.body for x in ast.walk(b)]
-            inner = [self.effect(self.functions[x.id]) for x in nodes
-                     if isinstance(x, ast.Name) and x.id in self.functions]
-            inner = [names for names in inner if names is not None]
-            changes_list = [x for x in nodes if isinstance(x, ast.Subscript) and isinstance(x.ctx, ast.Store)
-                            or isinstance(x, ast.Attribute) and x.attr == "pop"]
-            if inner or changes_list or any(isinstance(x, (ast.Global, ast.Expr, ast.Delete)) for x in nodes):
-                self.effects[fn.name] = {name for x in nodes if isinstance(x, ast.Global) for name in x.names}.union(
-                    *inner, *(names_in(x.value) for x in nodes if isinstance(x, (ast.Subscript, ast.Attribute)))
-                    ) - {"robot"}
-        return self.effects[fn.name]
+    # The order of work in a line
 
-    def in_order(self, n, before, steps):
-        """Python works from left to right. What must be prepared runs before the rest of the line."""
-        if not self.places:
-            return
-        turns = {}
+    def ran(self, step, n, name, lists=()):
+        """Note what a function that this line calls can read and change."""
+        self.places[id(step)] = step, n, *(seen_outside(names, lists) for names in self.effect(name))
 
-        def number(x):
-            """When Python gets to each part of the line, and when it has it."""
-            first, parts = len(turns), [p for p in ast.iter_child_nodes(x) if not isinstance(p, ast.stmt)]
-            if isinstance(x, (ast.Assign, ast.ListComp)):
-                parts = parts[-1:] + parts[:-1]
-            for part in parts:
-                number(part)
-            turns[x] = first, len(turns)
+    def effect(self, name):
+        """What a function can read and change: names, ROBOT, and its own lists as .name."""
+        if self.effects is None:
+            waiting = [n for n in self.body if isinstance(n, ast.With)]
+            found = {key: self.touched(fn, nodes) for key, fn, nodes in (
+                *((fn.name, fn, fn.body) for fn in self.functions.values()), (None, None, waiting))}
+            while True:         # until nothing is added: functions can call each other
+                size = sum(len(reads) + len(writes) for reads, writes, _ in found.values())
+                for reads, writes, calls in found.values():
+                    for other, given in calls:
+                        for mine, theirs in zip((reads, writes), found.get(other, ((), ()))):
+                            mine |= seen_outside(theirs, given)
+                if size == sum(len(reads) + len(writes) for reads, writes, _ in found.values()):
+                    break
+            self.effects = found
+        return self.effects.get(name, ((), ()))[:2]
 
-        def calls(v):
-            if isinstance(v, dict):
-                for a in v["args"]:
-                    yield from calls(a)
-                if id(v) in self.places:
-                    yield self.places[id(v)][1:]
+    def touched(self, fn, nodes):
+        """What some code reads and changes itself, and the functions it calls.
 
-        number(n)
-        early = [found for step in before for found in calls(step)]
-        ends = [turns[x][1] for x, _ in [*early, *(found for step in steps for found in calls(step))] if x in turns]
-        targets = n.targets if isinstance(n, ast.Assign) else ()
-        if ends != sorted(ends) or any(
-                isinstance(x, ast.Name) and x.id in changed and x not in targets and turns[x][1] < turns[call][0]
-                for call, changed in early if call in turns for x in turns):
+        A list is read in two ways: name is what stands in it, and =name is which list it is."""
+        inputs = [a.arg for a in fn.args.args] if fn else []
+        reads, writes, calls = set(), set(), []
+
+        def label(x):
+            if not isinstance(x, ast.Name) or x.id == "robot":
+                return None
+            return f".{x.id}" if x.id in inputs else None if fn and self.own_name(fn, x.id) else x.id
+
+        def note(found, name, *signs):
+            found.update(sign + name for sign in signs if name)
+
+        for x in (x for n in nodes for x in ast.walk(n)):
+            if isinstance(x, ast.Name):
+                note(reads if isinstance(x.ctx, ast.Load) else writes, label(x), "", "=")
+            elif isinstance(x, ast.AugAssign):
+                note(reads, label(x.target), "", "=")
+            elif isinstance(x, ast.Subscript) and not isinstance(x.ctx, ast.Load):
+                note(writes, label(x.value), "")
+            elif isinstance(x, ast.Call):
+                f = x.func
+                if self.robot_method(f):
+                    op = LIBRARY.get(f.attr, f.attr)
+                    spec, names = ROBOT_CALLS.get(op, {"kind": "action", "args": {}}), self.names_given(x)
+                    for name in names:
+                        note(reads, name, "", "=")
+                        if spec["kind"] == "action":
+                            note(writes, name, "")
+                    if op in ("call", "result"):
+                        calls.extend((name, {}) for name in names)
+                    if not names and op in ("broadcast", "broadcast_wait"):
+                        calls.append((None, {}))
+                    if not names and (spec["kind"] == "action" or senses(spec)):
+                        (writes if spec["kind"] == "action" else reads).add(ROBOT)
+                    continue
+                if isinstance(f, ast.Attribute) and f.attr in METHODS:
+                    note(writes, label(f.value), "")
+                name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", None)
+                if name in self.functions:
+                    other = [a.arg for a in self.functions[name].args.args]
+                    calls.append((name, {a: label(v) for a, v in [
+                        *zip(other, x.args), *((k.arg, k.value) for k in x.keywords)]}))
+                elif name == "shuffle":
+                    for v in x.args:
+                        note(writes, label(v), "")
+                elif name in ("print", "sleep"):
+                    writes.add(ROBOT)
+                elif name in ("time", "monotonic", "perf_counter"):
+                    reads.add(ROBOT)
+        return reads, writes, calls
+
+    @staticmethod
+    def names_given(n):
+        """The names that robot.item(1, 'cards') and its like get as text."""
+        spec = ROBOT_CALLS.get(n.func.attr, {"args": {}})["args"]
+        return [v.value for key, v in [*zip(spec, n.args), *((k.arg, k.value) for k in n.keywords)]
+                if str(spec.get(key)).startswith("@") and isinstance(v, ast.Constant) and isinstance(v.value, str)]
+
+    def from_part(self, n, made):
+        """Note which part of a line the steps and values were made from. Those of a smaller part are noted already."""
+        for v in made if isinstance(made, list) else (made,):
+            if isinstance(v, dict) and id(v) not in self.parts:
+                self.parts[id(v)] = v, self.instead.get(id(n), (n, id(n)))[1]
+                for field in ("args", "body", "otherwise"):
+                    self.from_part(n, v.get(field, []))
+        return made
+
+    def in_order(self, n, steps, place):
+        """Refuse a line that would read something before or after a function changes it, other than in Python.
+
+        Both sides are written down as the functions that change something, in order, with
+        everything that is read between them, and where. The two lists must be the same."""
+        running = {id(x): (reads, writes) for _, x, reads, writes in self.places.values()}
+        changed = set().union(*(writes for _, writes in running.values()))
+        inputs = [a.arg for a in place.function.args.args] if place.function else ()
+
+        def told(events):
+            out = [set()]
+            for kind, what, part in events:
+                if kind == "read":
+                    out[-1] |= {(name, part) for name in what & changed}
+                elif kind == "ran":
+                    if running[part][1]:
+                        out += [part, set()]
+                    else:
+                        out[-1] |= {(name, part) for name in running[part][0] & changed}
+            return out
+
+        if changed and told(self.asked(n, place, running)) != told(self.done(steps, inputs)):
             self.store_first()
+        # The steps of one line must not read what an earlier one of them has changed already.
+        if isinstance(n, ast.Delete) or isinstance(n, ast.Assign) and len(n.targets) > 1 or isinstance(
+                n, ast.Expr) and isinstance(n.value, ast.Call) and getattr(n.value.func, "attr", getattr(
+                n.value.func, "id", None)) == "shuffle":
+            return              # Python does these one after the other, too
+        early, counted = set(), {name for x in ast.walk(n) if isinstance(x, ast.comprehension)
+                                 for name in names_in(x.target)}
+        for kind, what, part in self.done(steps, inputs):
+            if kind == "wrote":
+                early |= what - self.made - counted
+            elif kind == "read" and (what - {ROBOT}) & early and part is not CHANGED or kind == "ran" and early & (
+                    running[part][1] | running[part][0] - {ROBOT}):
+                self.store_first()
+
+    def asked(self, n, place, running, owner=None):
+        """What Python reads and runs for one line, in its order: what happens, with what, in which part.
+
+        A list is read when it is used, not when its name is."""
+        whole = isinstance(n, ast.stmt)
+        parts = [x for x in ast.iter_child_nodes(n) if not isinstance(x, ast.stmt)]
+        robot = isinstance(n, ast.Call) and self.robot_method(n.func)
+        names = set(self.names_given(n)) if robot else set()
+        if isinstance(n, ast.Name):
+            name = self.list_name(n, place)
+            if name:
+                yield "read", {f"={name}"}, owner
+            elif isinstance(n.ctx, ast.Load) and id(n) not in self.inside:
+                yield "read", {n.id}, id(n)
+            return
+        # A list that these are about belongs to the part around them.
+        inner = owner if isinstance(n, (ast.Attribute, ast.FormattedValue, ast.keyword)) else (
+            None if whole or owner == "alone" else id(n))
+        if isinstance(n, ast.Assign):
+            parts = [n.value, *n.targets]
+        elif isinstance(n, ast.AugAssign):
+            parts = [n.target, n.value]
+            if isinstance(n.target, ast.Name) and id(n.target) not in self.inside:
+                yield "read", {n.target.id}, None
+        elif isinstance(n, (ast.ListComp, ast.GeneratorExp)):
+            inside = [x for g in n.generators for x in g.ifs] + [n.elt]
+            parts = [*(g.iter for g in n.generators), *inside, *inside]
+        elif isinstance(n, ast.While):
+            parts = [n.test, n.test]
+        elif isinstance(n, ast.For):
+            parts = [n.iter]
+        elif robot and n.func.attr == "change":
+            yield "read", names, None
+        for x in parts:
+            yield from self.asked(x, place, running, "alone" if isinstance(n, ast.Expr) else inner)
+        if id(n) in running:
+            yield "read", running[id(n)][0], id(n)
+            yield "ran", set(), id(n)
+            return
+        if names:
+            yield "read", names | {f"={name}" for name in names}, inner
+        elif senses(ROBOT_CALLS.get(LIBRARY.get(n.func.attr, n.func.attr))) if robot else isinstance(
+                n, ast.Call) and (self.library(n.func, n) or [None])[0] == "time":
+            yield "read", {ROBOT}, inner
+        if not isinstance(n, (ast.Attribute, ast.FormattedValue, ast.keyword)):
+            used = list(ast.iter_child_nodes(n))
+            for x in used:
+                if isinstance(x, (ast.Attribute, ast.FormattedValue, ast.keyword)):
+                    used.append(x.value)
+            yield "read", {self.list_name(x, place) for x in used} - {None}, inner
+            if whole:           # s[0] = …
+                yield "read", {self.list_name(x.value, place) for t in (getattr(n, "targets", None) or [
+                    getattr(n, "target", None)]) for x in ast.walk(t) if isinstance(x, ast.Subscript)
+                    } - {None} if isinstance(n, (ast.Assign, ast.AugAssign, ast.Delete)) else set(), None
+
+    def done(self, steps, inputs):
+        """What the steps of one line read, run and change, in their order."""
+        for step in steps:
+            if not isinstance(step, dict) or isinstance(step, Located):
+                continue
+            op, spec = step["op"], OPERATIONS[step["op"]]
+            part = self.parts.get(id(step), (step, None))[1]
+            named = {v for v, default in zip(step["args"], spec["args"].values()) if str(default).startswith("@")}
+            if op == "change":
+                yield "read", named - set(inputs), CHANGED
+            yield from self.done(step["args"], inputs)
+            if id(step) in self.places:
+                _, n, reads, _ = self.places[id(step)]
+                yield "read", reads, id(n)
+                yield "ran", set(), id(n)
+            elif op in ("set", "change"):
+                yield "wrote", named - set(inputs), part
+            elif op == "variable":
+                yield "read", named - set(inputs), part
+            elif spec["kind"] == "action":
+                if named:
+                    yield "read", named | {f"={name}" for name in named}, CHANGED
+                yield "wrote", named or {ROBOT}, part
+            elif named:
+                yield "read", named | {f"={name}" for name in named}, part
+            elif senses(spec):
+                yield "read", {ROBOT}, part
+            for field in ("body", "otherwise"):
+                yield from self.done(step.get(field, ()), inputs)
+            if spec["kind"] == "loop" and op != "if":
+                yield from self.done(step["args"] if op == "until" else (), inputs)
+                yield from self.done(step["body"], inputs)
 
     # Lists
 
@@ -638,10 +834,10 @@ class Reader:
         if isinstance(n, ast.Constant):
             return n.value if type(n.value) is int else None
         if isinstance(n, ast.Name):
-            if n.id in seen or n.id not in self.assigned or any(
-                    n.id in [a.arg for a in fn.args.args] for fn in self.functions.values()):
+            key = self.key(n)
+            if key in seen or key not in self.assigned:
                 return None
-            found = [self.start_of(x, n.id, (*seen, n.id)) for x in self.assigned[n.id]]
+            found = [self.start_of(x, n.id, (*seen, key)) for x in self.assigned[key]]
             return None if None in found else min(found)
         if isinstance(n, ast.BinOp):
             a = self.lowest(n.left, seen)
@@ -665,6 +861,8 @@ class Reader:
 
     def start_of(self, n, name, seen):
         """The smallest value one statement can give a name."""
+        if isinstance(n, ast.arg):
+            return None
         target = n.targets[0] if isinstance(n, ast.Assign) else n.target
         if isinstance(n, (ast.For, ast.comprehension)):
             call = n.iter
@@ -742,6 +940,10 @@ class Reader:
         return [node("set", at, 0), node("repeat", node("size", source), body=[node("change", at, 1), step])]
 
     def fill(self, name, n, place, clear=True):
+        steps = self.filled(name, n, place, clear)
+        return steps if self.list_name(n, place) else self.from_part(n, steps)
+
+    def filled(self, name, n, place, clear):
         """Steps that give a list its items."""
         used = {self.list_name(x, place) for x in ast.walk(n) if isinstance(x, ast.Name)}
         adds = isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add) and self.list_name(n.left, place) == name
@@ -897,12 +1099,12 @@ class Reader:
         """Read each statement. With a list of issues, note a refusal there and go on."""
         out = []
         for n in body:
-            outside, self.before, self.line = (self.before, self.places), [], n.lineno
-            self.places = {}
+            outside, self.before, self.line = (self.before, self.places, self.parts), [], n.lineno
+            self.places, self.parts = {}, {}
             try:
                 steps = self.statement(n, place)
                 self.line = n.lineno
-                self.in_order(n, self.before, steps)
+                self.in_order(n, self.before + steps, place)
                 for block in self.before + steps:
                     out.append(self.locate(block, n.lineno))
             except ValueError as error:
@@ -910,7 +1112,7 @@ class Reader:
                     raise
                 self.issues.append((error, n))
             finally:
-                self.before, self.places = outside
+                self.before, self.places, self.parts = outside
         return out
 
     def locate(self, block, line):
@@ -998,7 +1200,7 @@ class Reader:
             for a in n.names:
                 if a.name == "*":
                     self.imported.update({name: (n.module, name) for name in self.libraries[n.module]
-                                          if name not in self.functions and name not in self.assigned})
+                                          if name not in self.functions and not self.variable(name)})
                 elif n.module != self.wrapper_module and a.name not in self.libraries[n.module]:
                     refuse(n, f"The EV3 has no {n.module}.{a.name}", "NoFunction", name=f"{n.module}.{a.name}")
                 else:
@@ -1231,13 +1433,17 @@ class Reader:
             if len(self.before) > ready:        # the place comes from a function, which must run once
                 if where["op"] != "variable":
                     where = node("variable", self.keep(where))
-                item = node("item", where, name)
+                item = self.from_part(target, node("item", where, name))
                 more = self.expr(n.value, place)
                 if op in BINARY:
                     return [node("replace", where, name, node(BINARY[op], item, more))]
             old = ast.copy_location(ast.Subscript(target.value, target.slice, ast.Load()), n)
+            self.instead[id(old)] = old, id(target)
         elif isinstance(target, ast.Name):
             old = ast.copy_location(ast.Name(target.id, ast.Load()), n)
+            if id(target) in self.inside:
+                self.inside[id(old)] = self.inside[id(target)]
+            self.instead[id(old)] = old, CHANGED
         else:
             refuse(n, "Store a value under one name", "OneName")
         if isinstance(target, ast.Name) and (op is ast.Add or op is ast.Sub and not self.is_text(n.value)):
@@ -1378,7 +1584,7 @@ class Reader:
 
     def known(self, n, value, kind=ast.Constant):
         """What is behind a name that is set once, such as STEP = 5."""
-        found = self.assigned.get(n.id, ()) if isinstance(n, ast.Name) else ()
+        found = self.assigned.get(self.key(n), ()) if isinstance(n, ast.Name) else ()
         if len(found) == 1 and isinstance(found[0], ast.Assign):
             if kind is ast.Constant and self.plain(found[0].value):
                 return ast.literal_eval(found[0].value)
@@ -1425,8 +1631,9 @@ class Reader:
         if isinstance(n, ast.BoolOp):
             return all(map(self.yes_no, n.values))
         if isinstance(n, ast.Name):
-            return n.id in self.assigned and all(isinstance(x, ast.Assign) and not isinstance(x.value, ast.Name)
-                                                 and self.yes_no(x.value) for x in self.assigned[n.id])
+            found = self.assigned.get(self.key(n))
+            return bool(found) and all(isinstance(x, ast.Assign) and not isinstance(x.value, ast.Name)
+                                       and self.yes_no(x.value) for x in found)
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
             fn = self.functions.get(n.func.id)
             return n.func.id == "bool" or fn is not None and self.gives(fn) and all(
@@ -1446,13 +1653,13 @@ class Reader:
         if name:
             return node("greater", node("size", name), 0)
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.Not):
-            return node("not", self.truth(n.operand, place))
+            return self.from_part(n, node("not", self.truth(n.operand, place)))
         if isinstance(n, ast.BoolOp):
             first, *rest = n.values
             out = self.truth(first, place)
             for item in rest:
                 out = node(BINARY[type(n.op)], out, self.sometimes(self.truth, item, place))
-            return out
+            return self.from_part(n, out)
         return self.expr(n, place)
 
     def condition(self, n, place):
@@ -1496,6 +1703,12 @@ class Reader:
         return isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "robot"
 
     def expr(self, n, place):
+        ready = len(self.before or ())
+        value = self.value(n, place)
+        self.from_part(n, (self.before or [])[ready:])
+        return self.from_part(n, value)
+
+    def value(self, n, place):
         if isinstance(n, ast.Constant):
             if type(n.value) in (int, float, str, bool):
                 return n.value
@@ -1573,7 +1786,7 @@ class Reader:
             refuse(n, "Use one item of the list", "ListUse", name=n.id)
         if n.id in place.values:
             return place.values[n.id]
-        if n.id in self.functions and n.id not in inputs and n.id not in self.assigned:
+        if n.id in self.functions and n.id not in inputs and not self.variable(n.id):
             refuse(n, f"Add () after {n.id}", "NeedCall", name=n.id)
         if n.id == "robot" or n.id in self.modules:
             refuse(n, f"{n.id} is not a value", "Unknown", name=n.id, owner=n.id)
@@ -1611,8 +1824,8 @@ class Reader:
                 if word not in NUMBERS[kind]:
                     refuse(n, f"Choose a {kind}", "Option", name=f"robot.{kind}", options=", ".join(NUMBERS[kind]))
                 if isinstance(a, ast.Call) and word in ROBOT_CALLS[kind + "_is"]["args"][kind]:
-                    out = node("color_is", *self.robot(a, VALUES, place)["args"], word) if kind == "color" else (
-                        node("button_is", word, "pressed"))
+                    out = self.from_part(a, node("color_is", *self.robot(a, VALUES, place)["args"], word)
+                                         if kind == "color" else node("button_is", word, "pressed"))
                 else:
                     out = node("equal", self.expr(a, place), NUMBERS[kind].index(word))
                 return out if op is ast.Eq else node("not", out)
@@ -1631,9 +1844,9 @@ class Reader:
         """Is this the number of a color or of a button on the brick?"""
         if isinstance(n, ast.Call) and self.robot_method(n.func) and n.func.attr in NUMBERS:
             return n.func.attr if n.func.attr == "color" or not n.args else None
-        if isinstance(n, ast.Name) and n.id not in seen and n.id in self.assigned:
-            kinds = {self.numbered(x.value, (*seen, n.id)) if isinstance(x, ast.Assign) else None
-                     for x in self.assigned[n.id]
+        if isinstance(n, ast.Name) and self.key(n) not in seen and self.key(n) in self.assigned:
+            kinds = {self.numbered(x.value, (*seen, self.key(n))) if isinstance(x, ast.Assign) else None
+                     for x in self.assigned[self.key(n)]
                      if not isinstance(getattr(x, "value", None), ast.Constant)}
             return kinds.pop() if len(kinds) == 1 else None
         return None
@@ -1752,7 +1965,7 @@ class Reader:
             if name and f.attr == "pop":
                 kept = self.fresh("item")
                 steps = self.method(n, place, kept)
-                self.places[id(steps[-1])] = steps[-1], n, {f.value.id}
+                self.places[id(steps[-1])] = steps[-1], n, {name}, {name}
                 self.prepare(*steps)
                 return node("variable", kept)
             if name and f.attr in ("index", "count") and len(n.args) == 1 and not n.keywords:
@@ -1780,7 +1993,7 @@ class Reader:
         for module in self.libraries:
             if f.id in self.libraries[module]:
                 refuse(n, f"Write from {module} import {f.id}", "NeedFrom", name=f.id, module=module)
-        if f.id in self.assigned:
+        if self.variable(f.id):
             refuse(n, f"{f.id} is not a function", "NotFunction", name=f.id)
         if hasattr(builtins, f.id):
             refuse(n, f"The EV3 has no {f.id}()", "Absent", name=f"{f.id}()")
@@ -2031,7 +2244,10 @@ class Reader:
                 values.append(default[0] if isinstance(default, list) else default)
             else:
                 refuse(n, f"{op} needs {key}", "Inputs", name=op)
-        return node(op, *values)
+        step = node(op, *values)
+        if op in ("call", "result"):
+            self.ran(step, n, values[0])
+        return step
 
     def input(self, n, key, default, op, place):
         if isinstance(default, str) and default.startswith("@"):
@@ -2069,6 +2285,28 @@ class Reader:
 def stored_in(fn):
     for n in fn.body:
         yield from stored(n)
+
+
+def senses(spec):
+    """Does this operation look at the world around the lesson? One that only the library has does."""
+    return spec is None or spec["kind"] in VALUES and "family" in spec
+
+
+def seen_outside(names, given):
+    """What a function reads or changes, with the lists that it was given in the place of its inputs."""
+    out = set()
+    for name in names:
+        sign, name = "=" * name.startswith("="), name.lstrip("=")
+        if name.startswith("."):
+            name = given.get(name[1:])
+        if name:
+            out.add(sign + name)
+    return out
+
+
+def shared_in(fn):
+    """The names of the lesson that a function can set."""
+    return {name for n in ast.walk(fn) if isinstance(n, (ast.Global, ast.Nonlocal)) for name in n.names}
 
 
 def inner(v):

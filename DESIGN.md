@@ -178,8 +178,19 @@ longer, and the old value is read before `y` is worked out.
 In typed text `a or b` and `a and b` give one of the two values, as in
 Python. In a condition, and inside `bool()`, they give yes or no. A function
 that does more than give a value runs as often as in Python and in the same
-order. Where the lesson would need another order, the
-[reader](ev3libs/reader.py) asks for a line of its own for the value.
+order.
+
+The [reader](ev3libs/reader.py) checks this with one rule for every line. It
+writes down what Python reads and which functions it runs, in Python's
+order, and the same for the steps of the lesson. A function counts with
+everything that it and the functions it calls can read or change: names,
+what stands in a list, and the robot. If anything that a function changes is
+read at another point, the reader does not try another way. It refuses the
+line and asks for a line of its own for the value. It also refuses a line
+whose later steps would read what its earlier steps have changed.
+
+A name in a function is not the same thing as that name outside. The reader
+keeps them apart when it decides whether a value is text or a number.
 
 ## Moves with their own stop condition
 

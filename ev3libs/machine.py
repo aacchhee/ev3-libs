@@ -221,6 +221,7 @@ class Machine:
         self.functions = {s["args"][0]: s for s in program if s["op"] == "define"}
         self.finished = False
         self.calling = {}
+        self.ready = {}     # value -> the same with its inputs worked out
         from .native import Kinds
         self.scopes = {}    # what a value is on the brick, and the inputs of the function it calls
         try:
@@ -266,7 +267,13 @@ class Machine:
             result = yield from self.function(a, depth, self.scope(v, env))
             self.at = at
             return result
-        return self.value({"op": op, "args": a}, env)
+        return self.value(self.worked_out(v, a), env)
+
+    def worked_out(self, v, a):
+        """This value with finished inputs. It stays one object, which "changed by" needs."""
+        out = self.ready.setdefault(id(v), {"op": v["op"]})
+        out["args"] = a
+        return out
 
     def calls(self, v):
         """Does this value call one of the program's own functions?"""
@@ -404,13 +411,16 @@ class Machine:
             return COMPARE[a[1]](val, a[2])
         return val
 
-    def condition(self, b, env):
-        op, args = b["op"], b["args"]
+    def condition(self, b, env, depth=0):
+        """The condition of a "wait until" or an event."""
+        op, a = b["op"], []
+        for x in b["args"]:
+            a.append((yield from self.evaluate(x, env, depth)))
         if op == "when_timer":
-            return self.device.now - self.timer > self.value(args[0], env)
+            return self.device.now - self.timer > a[0]
         if op in TESTS:
-            return self.value(self.tests[id(b)], env)
-        return self.value(args[0], env)
+            return self.value(self.worked_out(self.tests[id(b)], a), env)
+        return a[0]
 
     def stored(self, name, env):
         if name in env:
@@ -593,8 +603,7 @@ class Machine:
             if op == "wait_until" or op in TESTS:
                 if op in TESTS:
                     self.tests[id(b)] = dict(b, op=TESTS[op])
-                while not ((yield from self.evaluate(b["args"][0], env, depth)) if op == "wait_until"
-                           else self.condition(b, env)):
+                while not (yield from self.condition(b, env, depth)):
                     yield .02
                     self.at = b
                 continue
@@ -645,7 +654,7 @@ class Machine:
                 for s in heard:
                     self.tasks.pop(self.active.get(id(s)), None)
                 children = [self.spawn(s) for s in heard]
-                if self.current not in self.tasks:
+                if self.current and self.current not in self.tasks:
                     return
                 while op == "broadcast_wait" and any(t in self.tasks for t in children):
                     yield .02
@@ -658,7 +667,7 @@ class Machine:
                     self.tasks.clear()
                 return
             elif op == "stop_others":
-                self.tasks = {self.current: self.tasks[self.current]}
+                self.tasks = {task: work for task, work in self.tasks.items() if task == self.current}
             else:
                 delay = self.effect(op, a, env)
                 if delay:
@@ -691,6 +700,30 @@ class Machine:
         self.at = b
         self.motion(stop, ports, wheels)
 
+    def watch(self, hats):
+        """Start a stack when its condition becomes true, unless it is still running."""
+        for s in hats:
+            self.at = s
+            hit = bool((yield from self.condition(s, {})))
+            if hit and not self.edge.get(id(s), False) and not self.busy(s):
+                self.spawn(s)
+            self.edge[id(s)] = hit
+
+    def proceed(self, work):
+        """Go on until the next pause and return when that ends, or None at the end."""
+        self.operations += 1
+        if self.operations > 1_000_000:
+            error = ValueError("Simulation step limit reached")
+            error.block = self.at
+            raise error
+        try:
+            return self.device.now + next(work)
+        except (ValueError, TypeError, ArithmeticError) as error:
+            error.block = self.at
+            raise
+        except StopIteration:
+            return None
+
     def run(self, seconds=10):
         self.tests = {id(s): dict(s, op=TESTS[s["op"]]) for s in self.program if s["op"] in TESTS}
         hats = [s for s in self.program if s["op"] not in ("start", "define", "receive")]
@@ -698,15 +731,16 @@ class Machine:
             if s["op"] == "start":
                 self.spawn(s)
         device = self.device
+        watching, again = None, 0
         try:
             while not self.finished and device.now <= seconds:
                 self.current = 0
-                for s in hats:
-                    self.at = s
-                    hit = bool(self.condition(s, {}))
-                    if hit and not self.edge.get(id(s), False) and not self.busy(s):
-                        self.spawn(s)
-                    self.edge[id(s)] = hit
+                while hats and not self.finished and (again is None or again <= device.now + 1e-8):
+                    watching = watching or self.watch(hats)
+                    again = self.proceed(watching)
+                    if again is None:
+                        watching = None
+                        break
                 if not self.tasks and not hats:
                     self.finished = True
                     break
@@ -716,17 +750,8 @@ class Machine:
                     gen, due = self.tasks[task]
                     self.current = task
                     while task in self.tasks and due <= device.now + 1e-8:
-                        self.operations += 1
-                        if self.operations > 1_000_000:
-                            error = ValueError("Simulation step limit reached")
-                            error.block = self.at
-                            raise error
-                        try:
-                            due = device.now + next(gen)
-                        except (ValueError, TypeError, ArithmeticError) as error:
-                            error.block = self.at
-                            raise
-                        except StopIteration:
+                        due = self.proceed(gen)
+                        if due is None:
                             self.tasks.pop(task, None)
                             break
                         if task in self.tasks:
@@ -736,7 +761,7 @@ class Machine:
                 if not self.finished:
                     if device.now >= seconds:
                         break
-                    due = min((t for _, t in self.tasks.values() if t > device.now + 1e-8),
+                    due = min((t for t in (again or 0, *(t for _, t in self.tasks.values())) if t > device.now + 1e-8),
                               default=seconds)
                     device.advance(min(.02, seconds - device.now, due - device.now))
         finally:

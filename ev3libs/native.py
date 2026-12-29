@@ -137,7 +137,7 @@ class Kinds:
             self.visits = 0
             for stack in program:
                 if stack["op"] != "define":
-                    self.walk(stack["body"], {}, ())
+                    self.walk([stack], {}, ())      # an event has inputs, too
             if before == (self.variables, self.lists):
                 break
 
