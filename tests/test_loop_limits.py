@@ -305,6 +305,18 @@ class PythonLoops(TestCase):
             with self.subTest(line), self.assertRaisesRegex(ValueError, "Store the .*value"):
                 from_python(look + line)
 
+    def test_a_value_is_read_before_a_function_changes_it(self):
+        start = ("def bump():\n    global x\n    x += 10\n    return x\nx = 1\ns = [3, 5]\n")
+        for line, shown in (("robot.write(x + bump(), 1)", 12), ("robot.write(bump() - x, 1)", 0), ("x += bump()\nrobot.write(x, 1)", 12),
+                            ("a, b = x, bump()\nrobot.write(a * 100 + b, 1)", 111), ("robot.write(s.pop() + len(s), 1)", 6),
+                            ("robot.write(1 if bump() > 5 else 2, 1)", 1)):
+            with self.subTest(line):
+                self.assertEqual(self.written(start + line), [shown])
+        for line in ("robot.write(x + (bump() or 1), 1)", "robot.write(len(s) + s.pop(), 1)", "s[bump() - 11] = x",
+                     "a, b = x, bump() or 1", "x += bump() or 1", "robot.write(bump() + s.pop(), 1)"):
+            with self.subTest(line), self.assertRaisesRegex(ValueError, "Store the value"):
+                from_python(start + line)
+
     def test_functions_in_two_inputs_of_a_step_run_from_left_to_right(self):
         both = "".join(f"def {n}():\n    robot.write('{n}', 9)\n    return {i}\ns = [3, 4]\n"
                        for i, n in enumerate(("former", "latter"), 1))
