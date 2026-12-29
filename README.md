@@ -13,9 +13,16 @@ by **Christoph Gaukel** for EV3 command encoding, communication and file
 transfer. It is installed automatically. See its [copyright and GPL-3.0-or-later
 notice](ev3-dc-notice.txt).
 
+From the root of this checkout, install the matching library with
+
 ```sh
-python -m pip install "ev3-libs @ git+https://github.com/aacchhee/ev3-libs.git@v1.2.0"
+python -m pip install .
 ```
+
+When there is one Start stack, its leading numeric constants are assigned
+before the first event check. This lets a timer event use a value such as
+the initial tempo. A calculation, wait or other instruction ends this
+initialization. The remaining steps run alongside the event handlers.
 
 Python 3.10 or newer is required. The library installs its pinned hardware driver.
 

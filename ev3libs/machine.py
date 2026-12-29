@@ -5,7 +5,7 @@ import operator
 import random
 
 from .operations import HELD, NUMBERS, OPERATIONS
-from .language import every, parameters, validate
+from .language import event_initializers, every, parameters, validate
 from .loops import CALCULATES, pace
 from .wording import TEXT_LIMIT, ascii_text, number_text
 
@@ -614,12 +614,13 @@ class Machine:
     def busy(self, stack):
         return self.active.get(id(stack)) in self.tasks
 
-    def spawn(self, stack):
+    def spawn(self, stack, skip=0):
         if len(self.tasks) >= 64:
             raise ValueError("Too many active stacks")
         self.seq += 1
         self.active[id(stack)] = self.seq
-        self.tasks[self.seq] = (self.execute(stack["body"], {}, 0), self.device.now)
+        body = stack["body"][skip:] if skip else stack["body"]
+        self.tasks[self.seq] = (self.execute(body, {}, 0), self.device.now)
         return self.seq
 
     def execute(self, body, env, depth):
@@ -755,9 +756,12 @@ class Machine:
     def run(self, seconds=10):
         self.tests = {id(s): dict(s, op=TESTS[s["op"]]) for s in self.program if s["op"] in TESTS}
         hats = [s for s in self.program if s["op"] not in ("start", "define", "receive")]
+        prefix = event_initializers(self.program)
+        for b in prefix:
+            self.effect("set", b["args"], {})
         for s in self.program:
             if s["op"] == "start":
-                self.spawn(s)
+                self.spawn(s, len(prefix))
         device = self.device
         watching, again = None, 0
         try:

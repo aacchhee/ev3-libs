@@ -190,6 +190,23 @@ def suite(body):
     return indent("\n".join(map(render, body)) or "pass", "    ")
 
 
+def event_initializers(program):
+    """Run leading numeric assignments once before the first event poll.
+
+    Only a single Start has an unambiguous prefix. Never move a calculation,
+    device operation or assignment past another instruction.
+    """
+    starts = [s for s in program if s["op"] == "start"]
+    if len(starts) != 1 or not any(s["op"].startswith("when") for s in program):
+        return []
+    prefix = []
+    for b in starts[0]["body"]:
+        if b["op"] != "set" or type(b["args"][1]) not in (int, float):
+            break
+        prefix.append(b)
+    return prefix
+
+
 def every(blocks):
     """Every step and value."""
     for b in blocks:

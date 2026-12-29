@@ -178,6 +178,22 @@ class Names(TestCase):
 
 
 class Events(TestCase):
+    def test_first_poll_sees_initial_numbers_but_not_later_steps(self):
+        source = """beats = 60
+tempo = 120
+robot.wait(1)
+tempo = 60
+with robot.when_timer(beats / tempo):
+    robot.write('go', 2)
+"""
+        lesson = Lesson.from_python(source)
+        self.assertTrue(lesson.compile())
+        result = lesson.simulate(seconds=1.1)
+        times = [e[0] for e in result["events"] if e[1] == "write"]
+        self.assertEqual(len(times), 1)
+        self.assertAlmostEqual(times[0], .5, delta=.021)
+        self.assertEqual(result["variables"]["tempo"], 60)
+
     def test_a_function_can_be_the_condition_of_an_event(self):
         for function, event in (
                 ("def big():\n    global n\n    n += 1\n    return n > 3\n", "when(big())"),

@@ -23,7 +23,7 @@ from rbf import IMAGE, THREAD, VERSION, Program
 from sensors import PortRequirements, BEACON, GROUPS, SOURCES, TOUCH
 
 from .operations import HELD, OPERATIONS
-from .language import parameters, validate
+from .language import event_initializers, parameters, validate
 from .loops import CALCULATES, pace
 from .machine import BINARY, BUTTONS, COLORS, MATH, PRINT_LINES, PRINT_WIDTH, SOUNDS, TESTS, power
 from .wording import TEXT_LIMIT, ascii_text, number_text
@@ -267,6 +267,7 @@ class Compiler:
         self.required = PortRequirements()
         self.known, self.facts = facts, Facts({}, {})
         self.pace = pace(program)
+        self.initializers = event_initializers(program)
         self.ops = {b["op"] for b in every(program)}
         self.stacks = [s for s in program if s["op"] != "define"]
         self.hats = [s for s in self.stacks if s["op"] not in ("start", "receive")]
@@ -2176,7 +2177,8 @@ class Compiler:
                              dict.fromkeys("ABCD", 75) | {"move": 50})
         self.jump(ev.opJr, "begin")
         t.label("body")
-        self.body(stack["body"], Scope({}, {}, ()), "end")
+        skip = len(self.initializers) if stack["op"] == "start" else 0
+        self.body(stack["body"][skip:], Scope({}, {}, ()), "end")
         t.label("end")
         t.emit(ev.opMove8_8, 0, self.running[id(stack)])
         self.goto("over")
@@ -2241,6 +2243,8 @@ class Compiler:
         t = self.t = Thread()
         t.emit(ev.opMove8_8, MAGIC, ev.GVX(0))
         self.prepare()
+        for b in self.initializers:
+            self.assign("set", b["args"], Scope({}, {}, ()))
         if self.sampler:
             self.sampler.begin(self)
         for s in self.stacks:
