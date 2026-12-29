@@ -191,20 +191,19 @@ def suite(body):
 
 
 def event_initializers(program):
-    """Run leading numeric assignments once before the first event poll.
+    """The first Start supplies leading numeric settings before event polling.
 
-    Only a single Start has an unambiguous prefix. Never move a calculation,
-    device operation or assignment past another instruction.
+    Never move a calculation, a later stack or an assignment past another
+    instruction. Keep the original stack identity so only it skips the prefix.
     """
-    starts = [s for s in program if s["op"] == "start"]
-    if len(starts) != 1 or not any(s["op"].startswith("when") for s in program):
-        return []
+    start = next((s for s in program if s["op"] == "start"), None)
     prefix = []
-    for b in starts[0]["body"]:
-        if b["op"] != "set" or type(b["args"][1]) not in (int, float):
-            break
-        prefix.append(b)
-    return prefix
+    if start is not None and any(s["op"].startswith("when") for s in program):
+        for b in start["body"]:
+            if b["op"] != "set" or type(b["args"][1]) not in (int, float):
+                break
+            prefix.append(b)
+    return start, prefix
 
 
 def every(blocks):

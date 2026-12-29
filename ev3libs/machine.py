@@ -756,12 +756,12 @@ class Machine:
     def run(self, seconds=10):
         self.tests = {id(s): dict(s, op=TESTS[s["op"]]) for s in self.program if s["op"] in TESTS}
         hats = [s for s in self.program if s["op"] not in ("start", "define", "receive")]
-        prefix = event_initializers(self.program)
+        first, prefix = event_initializers(self.program)
         for b in prefix:
             self.effect("set", b["args"], {})
         for s in self.program:
             if s["op"] == "start":
-                self.spawn(s, len(prefix))
+                self.spawn(s, len(prefix) if s is first else 0)
         device = self.device
         watching, again = None, 0
         try:

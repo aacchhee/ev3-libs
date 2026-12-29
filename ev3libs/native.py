@@ -267,7 +267,7 @@ class Compiler:
         self.required = PortRequirements()
         self.known, self.facts = facts, Facts({}, {})
         self.pace = pace(program)
-        self.initializers = event_initializers(program)
+        self.first_start, self.initializers = event_initializers(program)
         self.ops = {b["op"] for b in every(program)}
         self.stacks = [s for s in program if s["op"] != "define"]
         self.hats = [s for s in self.stacks if s["op"] not in ("start", "receive")]
@@ -2177,7 +2177,7 @@ class Compiler:
                              dict.fromkeys("ABCD", 75) | {"move": 50})
         self.jump(ev.opJr, "begin")
         t.label("body")
-        skip = len(self.initializers) if stack["op"] == "start" else 0
+        skip = len(self.initializers) if stack is self.first_start else 0
         self.body(stack["body"][skip:], Scope({}, {}, ()), "end")
         t.label("end")
         t.emit(ev.opMove8_8, 0, self.running[id(stack)])

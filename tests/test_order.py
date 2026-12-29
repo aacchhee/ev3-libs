@@ -194,6 +194,21 @@ with robot.when_timer(beats / tempo):
         self.assertAlmostEqual(times[0], .5, delta=.021)
         self.assertEqual(result["variables"]["tempo"], 60)
 
+    def test_only_the_first_start_supplies_event_initializers(self):
+        lesson = Lesson.from_python("""with robot.start():
+    tempo = 120
+    robot.wait(1)
+with robot.start():
+    score = 7
+    score += 1
+with robot.when_timer(60 / tempo):
+    robot.write(score, 2)
+""")
+        self.assertTrue(lesson.compile())
+        result = lesson.simulate(seconds=.7)
+        self.assertEqual(result["variables"]["score"], 8)
+        self.assertEqual(len([e for e in result["events"] if e[1] == "write"]), 1)
+
     def test_a_function_can_be_the_condition_of_an_event(self):
         for function, event in (
                 ("def big():\n    global n\n    n += 1\n    return n > 3\n", "when(big())"),
