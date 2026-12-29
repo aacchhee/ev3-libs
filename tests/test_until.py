@@ -11,7 +11,7 @@ from ev3libs import Lesson
 from ev3libs.native import NativeLesson
 from rbf import IMAGE, THREAD
 
-TOUCH, COLOR, LARGE_MOTOR = 16, 29, 7
+TOUCH, COLOR, INFRARED, LARGE_MOTOR = 16, 29, 33, 7
 MOVES = {ev.opMove8_8: "bb", ev.opMove16_16: "hh", ev.opMove32_32: "ii", ev.opMove32_F: "if", ev.opMoveF_32: "fi", ev.opMoveF_F: "ff"}
 SUMS = {op: (kind, f) for names, kind in (("8", "b"), ("32", "i"), ("F", "f"))
         for name, f in (("Add", operator.add), ("Sub", operator.sub), ("Mul", operator.mul), ("Div", operator.truediv))
@@ -22,12 +22,16 @@ JUMPS = {op: (kind, f) for names, kind in (("8", "b"), ("32", "i"), ("F", "f"))
          if (op := getattr(ev, f"opJr_{name}{names}", None))}
 
 
-def run(source, touch, light=lambda ms: 0, limit=5000):
-    """Follow the lesson's own thread in the compiled file. Return its motor commands and when they came."""
+def run(source, touch=lambda ms: 0, light=lambda ms: 0, limit=5000, remote=None, settle=0):
+    """Follow the lesson's own thread in the compiled file. Return its motor commands and when they came.
+
+    A remote gives the codes of its four channels, on port 4. With settle, the sensor starts
+    in another mode and has no data for that many milliseconds after the change."""
     image = NativeLesson(Lesson.from_python(source).program).compile()
     start, _, _, size = THREAD.unpack_from(image, IMAGE.size + THREAD.size)
     space = {0: bytearray(size + 4), 0x20: bytearray(IMAGE.unpack_from(image)[4] + 4)}
     pc, now, sent = start, 0, []
+    mode, ready = 0 if settle else 2, 0
 
     def place():
         nonlocal pc
@@ -94,21 +98,25 @@ def run(source, touch, light=lambda ms: 0, limit=5000):
                 raise AssertionError("only the device type is needed")
             read("b")
             port = read("b")
-            write("b", LARGE_MOTOR if port >= 16 else TOUCH if port == 0 else COLOR)
-            write("b", 0)
+            write("b", LARGE_MOTOR if port >= 16 else TOUCH if port == 0 else INFRARED if port == 3 else COLOR)
+            write("b", mode if port == 3 else 0)
         elif op == ev.opInput_Read:
             for _ in range(4):
                 read("b")
             write("b", 100 * touch(now))
         elif op == ev.opInput_ReadExt:
-            for _ in range(6):
-                read("b")
-            write("i", light(now))
+            _, port, _, wanted, _, count = (read("b") for _ in range(6))
+            if port == 3 and mode != wanted:
+                mode, ready = wanted, now + settle
+            for value in ([light(now)] * count if port != 3 else remote(now) if now >= ready else [-2 ** 31] * count):
+                write("i", value)
         elif op == ev.opInput_Test:
-            read("b"), read("b")
-            write("b", 0)
+            read("b")
+            write("b", read("b") == 3 and now < ready)
         elif op == ev.opTimer_Wait:
             now += read("i")
+            write("i", now)
+        elif op == ev.opTimer_Read:
             write("i", now)
         elif op == ev.opTimer_Ready:
             read("i")

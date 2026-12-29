@@ -22,7 +22,7 @@ from panel import COLORS as LIGHTS
 from rbf import IMAGE, THREAD, VERSION, Program
 from sensors import PortRequirements, BEACON, GROUPS, SOURCES, TOUCH
 
-from .operations import OPERATIONS
+from .operations import HELD, OPERATIONS
 from .language import parameters, validate
 from .loops import CALCULATES, pace
 from .machine import BINARY, BUTTONS, COLORS, MATH, PRINT_LINES, PRINT_WIDTH, SOUNDS, TESTS, power
@@ -915,6 +915,11 @@ class Compiler:
             key = t.take(1)
             t.emit(ev.opUI_Button, ev.PRESSED, EV3_KEYS[a[0]], key)
             self.jump(ev.opJr_True, *((yes,) if a[1] == "pressed" else (no,)), key)
+            return self.goto(no if a[1] == "pressed" else yes)
+        if op == "remote_is":
+            code = self.sensor("remote", a[2:], env)
+            for held in HELD[a[0]]:
+                self.jump(ev.opJr_EqF, yes if a[1] == "pressed" else no, code, real(held))
             return self.goto(no if a[1] == "pressed" else yes)
         if op in READINGS:
             x = self.sensor(READINGS[op], [a[0], a[-1]] if op == "distance_is" else a[:1], env)

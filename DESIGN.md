@@ -238,6 +238,16 @@ both support them.
 - If another stack stops the one with the command, the motors go on until a
   stop command or the end of the lesson.
 
+## Buttons of the infrared remote
+
+`remote(port, channel)` gives the sensor's number for the held button or pair
+of buttons, 0 to 11. `remote_is(button, state='pressed', port=4, channel=1)`
+answers yes or no for `'red up'`, `'red down'`, `'blue up'`, `'blue down'` or
+`'beacon'`. A button stays pressed while a second one is held too, so two motors
+can follow one remote. The state `'released'` is the opposite. The sensor does not report every combination of three or more buttons.
+`HELD` in [operations.py](ev3libs/operations.py) lists the numbers for each
+button. Tested with simulated readings, not yet with a real remote.
+
 ## Values calculated by the brick
 
 Assign one name with `=`, or update it with `+=`, `-=`, `*=`, `//=` or `%=`.

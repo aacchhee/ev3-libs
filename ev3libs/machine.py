@@ -4,7 +4,7 @@ import math
 import operator
 import random
 
-from .operations import NUMBERS, OPERATIONS
+from .operations import HELD, NUMBERS, OPERATIONS
 from .language import every, parameters, validate
 from .loops import CALCULATES, pace
 from .wording import TEXT_LIMIT, ascii_text, number_text
@@ -25,7 +25,7 @@ TESTS = {"when_color": "color_is", "when_touch": "pressed", "when_distance": "di
          "wait_touch": "pressed", "wait_distance": "distance_is", "wait_angle": "angle_is",
          "wait_button": "button_is"}
 SENSORS = {"pressed", "color", "color_is", "reflection", "light_is", "ambient", "ambient_is",
-           "distance", "distance_is", "angle", "angle_is", "gyro_rate", "proximity", "remote",
+           "distance", "distance_is", "angle", "angle_is", "gyro_rate", "proximity", "remote", "remote_is",
            "beacon_heading", "beacon_distance"}
 PRINT_WIDTH, PRINT_LINES = 22, 12        # the normal font on a screen of 178 x 128 dots
 SOUNDS = {"chime": (660, .35), "click": (900, .06), "alert": (330, .45), "pop": (520, .12)}
@@ -404,11 +404,12 @@ class Machine:
             return self.device.read(f"rgb_{a[0]}", integer(a[1], 1, 4))
         if op not in SENSORS:
             raise ValueError(f"{op} is not on the virtual brick")
-        p = integer(a[0], 1, 4)
-        if op == "remote":
-            channel = integer(a[1], 1, 4)
+        p = integer(a[2 if op == "remote_is" else 0], 1, 4)
+        if op in ("remote", "remote_is"):
+            channel = integer(a[-1], 1, 4)
             # Channel one keeps the short name.
-            return self.device.read("remote", p) if channel == 1 else self.device.read(f"remote_{channel}_", p)
+            code = self.device.read("remote" if channel == 1 else f"remote_{channel}_", p)
+            return code if op == "remote" else (code in HELD[a[0]]) == (a[1] == "pressed")
         kind = {"pressed": "touch", "light_is": "reflection", "ambient_is": "ambient",
                 "distance_is": "distance", "color_is": "color", "angle_is": "angle"}.get(op, op)
         val = self.device.read(kind, p)

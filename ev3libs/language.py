@@ -154,7 +154,10 @@ def render(b):
     elif op == "forever":
         header = "while True:"
     elif op == "until":
-        header = f"while not {a[0]}:"
+        test = b["args"][0]
+        inner = test["args"][0] if isinstance(test, dict) and test["op"] == "not" else None
+        # "while x" is until(not x). Another "not" or a fixed value would be read as a different step.
+        header = f"while {render(inner) if isinstance(inner, dict) and inner['op'] != 'not' else 'not ' + a[0]}:"
     elif op in ("if", "if_else"):
         header = f"if {a[0]}:"
     else:
