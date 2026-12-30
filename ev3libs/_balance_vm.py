@@ -44,6 +44,11 @@ class Code(Program):
             self.emit(ev.opUI_Button, ev.PRESSED, 2, key)
             self.jump(ev.opJr_Neq8, label, key, state)
 
+    def cancel(self):
+        key = self.local()
+        self.emit(ev.opUI_Button, ev.PRESSED, 2, key)
+        self.jump(ev.opJr_True, "STOP", key)
+
     def check_motor(self, port, kind=7):
         device, mode = self.local(), self.local()
         self.emit(ev.opInput_Device, ev.GET_TYPEMODE, 0, 16 + index(port), device, mode)
@@ -184,7 +189,9 @@ class Builder:
         t.label("offscreen")
         t.screen("Motors OFF", "Hold upright", "Keep still")
         t.label("sample")
+        previous = t.local(4)
         t.emit(ev.opTimer_Read, start)
+        t.emit(ev.opMove32_32, start, previous)
         t.jump(ev.opJr, "collect")
         t.label("reset")
         # Once the warning has sounded, motion cancels this launch.
@@ -197,7 +204,11 @@ class Builder:
             t.emit(ev.opMove32_32, count, origin)
         t.label("still")
         t.wait(10)
+        t.cancel()
         t.emit(ev.opTimer_Read, now)
+        t.emit(ev.opSub32, now, previous, age)
+        t.jump(ev.opJr_Gt32, "LATE", age, 35)
+        t.emit(ev.opMove32_32, now, previous)
         t.emit(ev.opSub32, now, start, age)
         t.jump(ev.opJr_Gt32, "MOVING", age, 15000)
         raw = self.gyro()
@@ -221,6 +232,11 @@ class Builder:
         t.emit(ev.opMove32_32, 0, n)
         t.label("before_release")
         t.wait(10)
+        t.cancel()
+        t.emit(ev.opTimer_Read, now)
+        t.emit(ev.opSub32, now, previous, age)
+        t.jump(ev.opJr_Gt32, "LATE", age, 35)
+        t.emit(ev.opMove32_32, now, previous)
         t.emit(ev.opSub32, self.gyro(), first, change)
         t.jump(ev.opJr_Lt32, "MOVING", change, -1)
         t.jump(ev.opJr_Gt32, "MOVING", change, 1)
@@ -229,6 +245,7 @@ class Builder:
         t.emit(ev.opAdd32, n, 1, n)
         t.jump(ev.opJr_Lt32, "before_release", n, 12)
         t.label("calibrated")
+        self.last_sample = previous
 
     def directions(self):
         """Measure pitch sign and both encoder signs before allowing power."""
@@ -306,6 +323,7 @@ class Builder:
             t.emit(ev.opMove32_32, last, BEAT)
             t.emit(ev.opObject_Start, 2)
             t.label(tag)
+            t.cancel()
             raw = self.gyro()
             t.jump(ev.opJr_Lt32, "MOVING", raw, -30)
             t.jump(ev.opJr_Gt32, "MOVING", raw, 30)
@@ -317,6 +335,7 @@ class Builder:
             t.emit(ev.opMove32_32, now, BEAT)
             t.pulse(self.wheels[i], power, now, delta)
             t.wait(12)
+            t.cancel()
             t.emit(ev.opAdd32, n, 1, n)
             t.jump(ev.opJr_Lt32, tag, n, 10)
             t.emit(ev.opOutput_Stop, 0, self.all, 0)
@@ -379,12 +398,13 @@ class Builder:
         now, last, age, dt, seconds, n, late, tmp, key = t.words(9)
         tilt, rate, speed, error, base, step, want, stale, old_raw = t.words(9)
         powers, stalls, quiet = t.words(2), t.words(2), t.words(2)
+        turn_ms, differential, still_ms = t.words(3)
         previous = self.counts()
         if self.arms:
             arm_count, arm_last, arm_quiet = t.words(3)
             t.emit(ev.opOutput_Get_Count, 0, index(self.arms), arm_last)
             t.emit(ev.opMove32_32, 0, arm_quiet)
-        for x in (n, late, self.peak, self.skip, stale, *stalls, *quiet, *powers):
+        for x in (n, late, self.peak, self.skip, stale, turn_ms, differential, still_ms, *stalls, *quiet, *powers):
             t.emit(ev.opMove32_32, 0, x)
         for x in (tilt, speed, error):
             t.emit(ev.opMoveF_F, f(0), x)
@@ -392,6 +412,9 @@ class Builder:
         t.jump(ev.opJr_Eq32, "run", STAGE, 0)
         t.emit(ev.opUI_Button, ev.PRESSED, 2, key)
         t.jump(ev.opJr_True, "STOP", key)
+        t.emit(ev.opTimer_Read, tmp)
+        t.emit(ev.opSub32, tmp, self.last_sample, tmp)
+        t.jump(ev.opJr_Gt32, "LATE", tmp, 35)
         t.emit(ev.opSound, ev.TONE, 25, 1320, 280)
         t.label("run")
         t.emit(ev.opTimer_Read, START)
@@ -457,6 +480,7 @@ class Builder:
             t.jump(ev.opJr_Gt32, "ENCODER", tmp, 45)
             t.emit(ev.opMul32, tmp, sign, tmp)
             t.emit(ev.opAdd32, step, tmp, step)
+            t.emit(ev.opAdd32 if i == 0 else ev.opSub32, differential, tmp, differential)
             t.jump(ev.opJr_Neq32, moving, tmp, 0)
             t.jump(ev.opJr_Eq32, moving, STAGE, 0)
             t.jump(ev.opJr_Gteq32, ok+"load", powers[i], 8)
@@ -468,6 +492,26 @@ class Builder:
             t.label(moving)
             t.emit(ev.opMove32_32, 0, quiet[i])
             t.label(ok)
+        # Small steering commands can remain below either wheel's stall
+        # threshold. Require independent evidence of differential rotation.
+        t.emit(ev.opMath, ev.ABS, TURN, tmp)
+        t.jump(ev.opJr_EqF, "turn_reset", tmp, f(0))
+        t.emit(ev.opAdd32, turn_ms, dt, turn_ms)
+        t.jump(ev.opJr_Lt32, "turn_done", turn_ms, 400)
+        t.jump(ev.opJr_Gteq32, "turn_reset", differential, 2)
+        t.jump(ev.opJr_Gt32, "STALL", differential, -2)
+        t.label("turn_reset")
+        t.emit(ev.opMove32_32, 0, turn_ms)
+        t.emit(ev.opMove32_32, 0, differential)
+        t.label("turn_done")
+        t.jump(ev.opJr_EqF, "drive_reset", SPEED, f(0))
+        t.jump(ev.opJr_Neq32, "drive_reset", step, 0)
+        t.emit(ev.opAdd32, still_ms, dt, still_ms)
+        t.jump(ev.opJr_Gt32, "STALL", still_ms, 400)
+        t.jump(ev.opJr, "drive_done")
+        t.label("drive_reset")
+        t.emit(ev.opMove32_32, 0, still_ms)
+        t.label("drive_done")
         # World wheel rotation = mean relative encoder rotation + body pitch.
         t.emit(ev.opMove32_F, step, step)
         t.emit(ev.opMulF, step, f(.5), step)
@@ -566,7 +610,13 @@ class Builder:
         t.sensor("gyro_rate", self.s.gyro, prime=True, failure="GYRO")
         for name, port in self.extra.items():
             t.sensor(name, port, prime=True)
-        t.wait(1000)
+        settle = t.local(4)
+        t.emit(ev.opMove32_32, 100, settle)
+        t.label("settle")
+        t.wait(10)
+        t.cancel()
+        t.emit(ev.opSub32, settle, 1, settle)
+        t.jump(ev.opJr_Gt32, "settle", settle, 0)
         t.label("prepare")
         self.calibrate()
         if self.trial:
