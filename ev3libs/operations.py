@@ -56,7 +56,7 @@ add("steer", turn=0, amount=1, unit=UNIT, family="movement")
 add("start_steer", turn=0, family="movement")
 add("stop_moving", family="movement")
 add("move_speed", speed=25, family="movement")
-add("wheels", left=PAIR, right=["C", "A", "B", "D"], family="movement")
+add("wheels", left=PAIR, right=["C", "A", "B", "D"], front=["normal", "turned"], family="movement")
 add("move_brake", mode=BRAKE, family="movement")
 add("drive", turn=0, amount=1, unit=UNIT, speed=25, family="movement")
 add("tank", amount=1, unit=UNIT, left=25, right=25, family="movement")
@@ -167,7 +167,7 @@ add("return", value=0)
 
 # Inputs that Python may leave out. The first menu entry or the default is used.
 DEFAULTS = {("beep", "seconds"), ("note", "seconds"), ("write", "line"), ("call", "arguments"), ("result", "arguments"),
-            ("motor_to", "speed")}
+            ("motor_to", "speed"), ("wheels", "front")}
 for op, spec in ROBOT_CALLS.items():
     if spec.get("family") == "sensor":
         # Python only allows them at the end of a call.
@@ -198,3 +198,8 @@ PYTHON_OPERATIONS = {op: dict(kind=kind, args=args) for op, kind, args in (
     ("sort", "action", dict(name="@scores", descending=False)),
 )}
 OPERATIONS = {**ROBOT_CALLS, **PYTHON_OPERATIONS}
+
+
+def wheel_setting(left, right, front="normal"):
+    """Ports are named from the chosen front. Both shafts turn the same way for straight travel."""
+    return left + right, -1 if front == "turned" else 1

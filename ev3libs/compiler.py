@@ -10,6 +10,7 @@ from robot import Robot
 from .language import render, validate
 from .machine import SOUNDS, COLORS
 from .native import EV3_KEYS, NativeLesson
+from .operations import wheel_setting
 
 
 class NeedsHost(ValueError):
@@ -34,7 +35,7 @@ def record(program):
     """One stack of whole-number steps, in the format that existing lessons use."""
     if len(program) != 1 or program[0]["op"] != "start":
         raise NeedsHost("Concurrent events and functions need the native runtime")
-    wheels, speed, volume = "BC", 50, 100
+    wheels, sign, speed, volume = "BC", 1, 50, 100
     motor = dict.fromkeys("ABCD", 75)
     used = False
 
@@ -49,8 +50,13 @@ def record(program):
                 raise
         return lines or [("pass", None)]
 
+    def wheel_speed(value):
+        if sign == 1:
+            return render(value)
+        return render(-value) if type(value) in (int, float) else f"-({render(value)})"
+
     def translate(block, depth):
-        nonlocal wheels, speed, volume, used
+        nonlocal wheels, sign, speed, volume, used
         lines = []
         op, a = block["op"], block["args"]
         if op in ("repeat", "if", "if_else"):
@@ -67,7 +73,7 @@ def record(program):
             if op == "wheels":
                 if used or a[0] == a[1]:
                     raise NeedsHost("Set one distinct wheel pair before moving")
-                wheels = "".join(a)
+                wheels, sign = wheel_setting(*a)
             elif op == "motor_speed":
                 for p in a[0]:
                     motor[p] = a[1]
@@ -106,7 +112,7 @@ def record(program):
                 if unit != "seconds":
                     raise NeedsHost("Measured tank moves need the classroom runtime")
                 lines.append(f"robot.motors({wheels[0]!r}, {wheels[1]!r}, seconds={render(amount)}, "
-                             f"first_speed={render(left)}, second_speed={render(right)})")
+                             f"first_speed={wheel_speed(left)}, second_speed={wheel_speed(right)})")
             else:
                 turn, amount, unit = a[:3]
                 v = a[3] if op == "drive" else speed
@@ -115,7 +121,7 @@ def record(program):
                 if (type(turn) not in (int, float) or not -100 <= turn <= 100
                         or int(turn * 2) != turn * 2):
                     raise NeedsHost("Use a fixed steering value from -100 to 100")
-                lines.append(f"robot.drive({unit}={render(amount)}, speed={render(v)}, turn={int(-2*turn)})")
+                lines.append(f"robot.drive({unit}={render(amount)}, speed={wheel_speed(v)}, turn={int(-2*turn)})")
         else:
             raise NeedsHost(f"{op} needs the classroom runtime")
         return located(lines, block)

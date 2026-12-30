@@ -23,7 +23,7 @@ from rbf import IMAGE, THREAD, VERSION, Program
 from sensors import PortRequirements, BEACON, GROUPS, SOURCES, TOUCH
 
 from .reader import LIST_LIMIT
-from .operations import HELD, MAX_MARK, OPERATIONS
+from .operations import HELD, MAX_MARK, OPERATIONS, wheel_setting
 from .language import event_initializers, parameters, validate
 from .loops import CALCULATES, pace
 from .machine import BINARY, BUTTONS, COLORS, MATH, PRINT_LINES, PRINT_WIDTH, SOUNDS, TESTS, power
@@ -303,19 +303,21 @@ class Compiler:
         # Without these blocks a setting has one value, so the code can be direct.
         # A single stack can set its wheels before any action. In that case
         # the default pair is unreachable, including in a later drive loop.
-        first_pair = "BC"
+        first_pair = ("BC", 1)
         if len(self.stacks) == 1 and self.stacks[0]["op"] == "start":
             for setting in self.stacks[0]["body"]:
                 if setting["op"] == "wheels":
-                    first_pair = "".join(setting["args"])
+                    first_pair = wheel_setting(*setting["args"])
                     break
                 if setting["op"] != "delete_all" and (
                         setting["op"] != "set" or isinstance(setting["args"][1], dict)):
                     break
         self.pairs = [first_pair]
         for b in every(program):
-            if b["op"] == "wheels" and "".join(b["args"]) not in self.pairs:
-                self.pairs.append("".join(b["args"]))
+            if b["op"] == "wheels":
+                setting = wheel_setting(*b["args"])
+                if setting not in self.pairs:
+                    self.pairs.append(setting)
         self.known_speeds = dict.fromkeys("ABCD", 75) | {"move": 50}
         # A function in the middle of a calculation can change a variable that was read before it.
         # SPEED = 200 at the top is a mistake that can be named before the robot starts.
@@ -1291,7 +1293,12 @@ class Compiler:
             left, right = self.steered(turn, speed)
         amount = self.travel(*travel, env) if travel else 0
         measured = travel and travel[1] != "seconds"
-        self.each_pair(lambda pair: self.synchronized(pair, left, right, amount, travel, measured), chosen)
+
+        def send(setting):
+            ports, sign = setting
+            self.synchronized(ports, self.scaled(left, sign), self.scaled(right, sign), amount, travel, measured)
+
+        self.each_pair(send, chosen)
         if travel and not measured:
             t.pause(amount)
 
@@ -2115,15 +2122,17 @@ class Compiler:
         if op == "wheels":
             if a[0] == a[1]:
                 raise Unsupported("Choose different left and right motors")
-            t.emit(ev.opMove8_8, self.pairs.index("".join(a)), self.pair)
+            t.emit(ev.opMove8_8, self.pairs.index(wheel_setting(*a)), self.pair)
         elif op == "move_speed":
             self.setting("move", self.move_speed,
                          self.between(a[0], env, -100, 100, "speed must be from -100 to 100"))
         elif op == "move_brake":
-            self.each_pair(lambda pair: [t.emit(ev.opMove8_8, int(a[0] != "float"), self.brakes[p])
-                                         for p in pair])
+            def set_brakes(setting):
+                for port in setting[0]:
+                    t.emit(ev.opMove8_8, int(a[0] != "float"), self.brakes[port])
+            self.each_pair(set_brakes)
         elif op == "stop_moving":
-            self.each_pair(self.halt_motors)
+            self.each_pair(lambda setting: self.halt_motors(setting[0]))
         else:
             self.drive(op, a, env)
 
@@ -2187,7 +2196,7 @@ class Compiler:
         t.label(done)
         if op == "drive_until":
             choose_wheels()
-            self.each_pair(self.halt_motors, wheels)
+            self.each_pair(lambda setting: self.halt_motors(setting[0]), wheels)
         else:
             self.halt_motors(a[0])
 
