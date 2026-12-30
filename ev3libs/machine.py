@@ -109,9 +109,10 @@ class Simulator:
             return round(self.position[port])
         if kind == "speed":
             return self.running.get(port, (0,))[0]
-        value = self.inputs.get(kind + str(port), 0)
+        missing = -1 if kind.startswith("beacon_distance") else 0
+        value = self.inputs.get(kind + str(port), missing)
         if isinstance(value, list):
-            value = next((v for t, v in reversed(value) if t <= self.now), 0)
+            value = next((v for t, v in reversed(value) if t <= self.now), missing)
         return number(value)
 
     def motor(self, ports, speeds, duration, power=False):
@@ -406,11 +407,11 @@ class Machine:
         if op not in SENSORS:
             raise ValueError(f"{op} is not on the virtual brick")
         p = integer(a[2 if op == "remote_is" else 0], 1, 4)
-        if op in ("remote", "remote_is"):
-            channel = integer(a[-1], 1, 4)
+        if op in ("remote", "remote_is", "beacon_heading", "beacon_distance"):
+            channel, kind = integer(a[-1], 1, 4), "remote" if op == "remote_is" else op
             # Channel one keeps the short name.
-            code = self.device.read("remote" if channel == 1 else f"remote_{channel}_", p)
-            return code if op == "remote" else (code in HELD[a[0]]) == (a[1] == "pressed")
+            code = self.device.read(kind if channel == 1 else f"{kind}_{channel}_", p)
+            return code if op != "remote_is" else (code in HELD[a[0]]) == (a[1] == "pressed")
         kind = {"pressed": "touch", "light_is": "reflection", "ambient_is": "ambient",
                 "distance_is": "distance", "color_is": "color", "angle_is": "angle"}.get(op, op)
         val = self.device.read(kind, p)

@@ -51,6 +51,8 @@ MATH_OPS = {"abs": ev.ABS, "floor": ev.FLOOR, "ceil": ev.CEIL, "sqrt": ev.SQRT, 
 ARITHMETIC = {"plus": ev.opAddF, "minus": ev.opSubF, "multiply": ev.opMulF}
 JUMPS = {"<": ev.opJr_LtF, ">": ev.opJr_GtF, "=": ev.opJr_EqF, "<=": ev.opJr_LteqF, ">=": ev.opJr_GteqF}
 SIGNS = {"less": "<", "equal": "=", "greater": ">"}
+# Direction and distance for each of the four channels, in turn.
+BEACONS = replace(BEACON, raw_count=8)
 READINGS = {"pressed": "touch", "light_is": "reflection", "ambient_is": "ambient",
             "distance_is": "distance", "color_is": "color", "angle_is": "angle"}
 SENSORS = {"touch": SOURCES["pressed"][0], "reflection": SOURCES["reflection"][0],
@@ -58,7 +60,7 @@ SENSORS = {"touch": SOURCES["pressed"][0], "reflection": SOURCES["reflection"][0
            "distance": SOURCES["distance_mm"][0], "angle": SOURCES["angle"][0],
            "gyro_rate": SOURCES["gyro_rate"][0], "proximity": SOURCES["proximity"][0],
            "remote": GROUPS["remote_channels"][0], "rgb": GROUPS["rgb"][0],
-           "beacon_heading": BEACON, "beacon_distance": BEACON}
+           "beacon_heading": BEACONS, "beacon_distance": BEACONS}
 # A gyro forgets its angle when it changes mode. Mode 3 reports angle and rate.
 GYRO_BOTH = replace(SENSORS["angle"], mode=3, raw_count=2)
 NO_BEACON = -2147483648
@@ -1022,13 +1024,15 @@ class Compiler:
     def reading(self, what, port, out, args, env):
         t = self.t
         raw = self.sample(what, port)
-        if what == "remote":
+        if what in ("remote", "beacon_heading", "beacon_distance"):
+            if what != "remote":
+                raw = raw[what == "beacon_distance"::2]
             channel = self.integer(args[1], env, 1, 4)
             raw = self.pick(raw, channel) if isinstance(channel, bytes) else raw[channel - 1]
         elif what == "rgb":
             raw = raw[("red", "green", "blue").index(args[1])]
         elif len(raw) == 2:
-            raw = raw[what in ("gyro_rate", "beacon_distance")]
+            raw = raw[what == "gyro_rate"]
         else:
             raw = raw[0]
         t.emit(ev.opMove32_F, raw, out)
@@ -1095,13 +1099,14 @@ class Compiler:
                 t.emit(ev.opMove32_32, 0, values[0])
                 t.label(pressed)
             else:
-                if sensor == BEACON:
-                    seen = self.label()
-                    self.jump(ev.opJr_Neq32, seen, values[1], NO_BEACON)
-                    t.emit(ev.opMove32_32, 0, values[0])
-                    t.emit(ev.opMove32_32, -1, values[1])
-                    self.goto(ready)
-                    t.label(seen)
+                if sensor == BEACONS:
+                    # A channel without a beacon has no distance. The others still count.
+                    for heading, distance in zip(values[::2], values[1::2]):
+                        seen = self.label()
+                        self.jump(ev.opJr_Neq32, seen, distance, NO_BEACON)
+                        t.emit(ev.opMove32_32, 0, heading)
+                        t.emit(ev.opMove32_32, -1, distance)
+                        t.label(seen)
                 for value in values:
                     self.jump(ev.opJr_Lt32, again, value, sensor.minimum)
                     self.jump(ev.opJr_Gt32, again, value, sensor.maximum)
