@@ -248,6 +248,11 @@ can follow one remote. The state `'released'` is the opposite. The sensor does n
 `HELD` in [operations.py](ev3libs/operations.py) lists the numbers for each
 button. Tested with simulated readings, not yet with a real remote.
 
+`beacon_heading(port, channel)` runs from -25 on the left to 25 on the right,
+`beacon_distance(port, channel)` from 0 to 100. Without a beacon on that channel
+they are 0 and -1. One reading brings all four channels, so up to four remotes
+can be told apart. The simulator starts without any beacon.
+
 ## Values calculated by the brick
 
 Assign one name with `=`, or update it with `+=`, `-=`, `*=`, `//=` or `%=`.
