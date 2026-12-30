@@ -6,6 +6,15 @@ Keep compilation offline. Collect requirements where device checks are emitted f
 
 Run the normal and optimised test suites, including transport and simulator tests. Document physical verification separately. Keep private reports and development conversations out of public files and history. Use Andrey Chesnokov <aacchhee@gmail.com> for commits without co-author trailers.
 
+## Checks and small errors
+
+- Every push runs the offline tests of the library, about a minute. Keep the automatic checks that short.
+- After a larger change, run the full website tests of [Brick Studio](https://github.com/aacchhee/brickstudio/blob/main/AGENTS.md#checks-and-publishing) by hand with the new library, before its pin moves. A small fix needs only the short checks.
+- Minor errors do not hold back a version. Put them on the list of small points and repair them together in one sweep.
+- Fix a serious fault at once, one that makes a robot move unexpectedly, keeps it from stopping, loses a lesson or makes somebody get stuck.
+
+## Licence
+
 Keep the library under GPL-3.0-or-later and preserve the ev3_dc attribution and upstream notice when packaging the runtime.
 
 ## Regular GitHub checkpoints
