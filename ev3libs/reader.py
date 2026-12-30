@@ -2310,6 +2310,8 @@ class Reader:
                 values.append(default[0] if isinstance(default, list) else default)
             else:
                 refuse(n, f"{op} needs {key}", "Inputs", name=op)
+        if op == "wheels" and values[-1] == "normal":
+            values.pop()
         step = node(op, *values)
         if op in ("call", "result"):
             self.ran(step, n, values[0])

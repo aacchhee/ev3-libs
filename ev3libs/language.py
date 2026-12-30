@@ -61,7 +61,9 @@ def validate(program):
         if op in ("return", "leave") and not inside:
             raise ValueError("Use return in a function")
         args = block.get("args", [])
-        if not isinstance(args, list) or len(args) != len(spec["args"]):
+        # Saved lessons omit the default front.
+        sizes = (2, 3) if op == "wheels" else (len(spec["args"]),)
+        if not isinstance(args, list) or len(args) not in sizes:
             raise ValueError(f"Check the inputs for {op}")
         for (key, default), value in zip(spec["args"].items(), args):
             if isinstance(default, list):
@@ -113,6 +115,8 @@ def render(b):
         return repr(b)
     op = b["op"]
     a = [render(v) for v in b["args"]]
+    if op == "wheels" and b["args"][2:] == ["normal"]:
+        a.pop()
     if op == "minus" and b["args"][1] == 1 and isinstance(b["args"][0], dict) and b["args"][0]["op"] == "find":
         value, items = b["args"][0]["args"]     # x.index(v) counts from 0, the step from 1
         return f"{items}.index({render(value)})"

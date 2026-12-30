@@ -19,6 +19,13 @@ From the root of this checkout, install the matching library with
 python -m pip install .
 ```
 
+In a lesson, name the left and right motors as you face the front of the robot.
+Use `robot.wheels("B", "C")` when positive motor speed drives it forward.
+Use `robot.wheels("B", "C", "turned")` when negative motor speed drives it
+forward. This sets the direction for Movement, including steering and tank
+driving. Individual motor commands and readings always use the motor's own
+direction. A drive that is already running keeps its wheels and front.
+
 The first Start stack assigns its leading constants and fills literal lists
 before the first event check. This lets a timer event use a value such as
 the initial tempo. A calculation, wait or other instruction ends this

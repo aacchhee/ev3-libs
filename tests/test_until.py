@@ -120,7 +120,12 @@ def run(source, touch=lambda ms: 0, light=lambda ms: 0, limit=5000, remote=None,
             write("i", now)
         elif op == ev.opTimer_Ready:
             read("i")
-        elif op == ev.opOutput_Step_Sync:
+        elif op in (ev.opOutput_Get_Count, ev.opOutput_Test):
+            # A measured move finishes by the first poll.
+            read("b")
+            read("b")
+            write("i" if op == ev.opOutput_Get_Count else "b", 0)
+        elif op in (ev.opOutput_Step_Sync, ev.opOutput_Time_Sync):
             _, ports, speed, turn, _, _ = (read("i") for _ in range(6))
             sent.append((now, "drive", ports, speed, turn))
         elif op == ev.opOutput_Time_Speed:

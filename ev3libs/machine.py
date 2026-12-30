@@ -5,7 +5,7 @@ import operator
 import random
 
 from .reader import LIST_LIMIT
-from .operations import HELD, MAX_MARK, NUMBERS, OPERATIONS
+from .operations import HELD, MAX_MARK, NUMBERS, OPERATIONS, wheel_setting
 from .language import event_initializers, every, parameters, validate
 from .loops import CALCULATES, pace
 from .wording import TEXT_LIMIT, ascii_text, number_text
@@ -213,7 +213,7 @@ class Machine:
         self.device, self.rng = device, random.Random(seed)
         self.variables, self.lists, self.zeros, self.levels = {}, {}, {}, {}
         self.motor_speed = dict.fromkeys("ABCD", 75)
-        self.wheels, self.move_speed, self.volume = "BC", 50, 100
+        self.wheels, self.move_speed, self.volume = ("BC", 1), 50, 100
         self.timer = device.now
         self.tasks, self.edge, self.origins = {}, {}, {}
         self.active = {}    # stack -> its latest task
@@ -483,17 +483,17 @@ class Machine:
         if op == "wheels":
             if a[0] == a[1]:
                 raise ValueError("Choose different left and right motors")
-            self.wheels = "".join(a)
+            self.wheels = wheel_setting(*a)
             return 0
         if op == "move_speed":
             self.move_speed = number(a[0], -100, 100)
             return 0
         if op == "move_brake":
-            for p in self.wheels:
+            for p in self.wheels[0]:
                 d.brakes[p] = a[0]
             return 0
         if op == "stop_moving":
-            d.stop(wheels or self.wheels)
+            d.stop((wheels or self.wheels)[0])
             return 0
         if op == "motor_to":
             speed = number(a[2], 1, 100)
@@ -512,7 +512,7 @@ class Machine:
             if op in ("motor", "motor_at"):
                 travel = a[2:4] if op == "motor" else a[1:3]
         else:
-            ports = wheels or self.wheels
+            ports, sign = wheels or self.wheels
             if op in ("tank", "start_tank"):
                 vs = [number(v, -100, 100) for v in a[-2:]]
                 if op == "tank":
@@ -526,6 +526,8 @@ class Machine:
                 vs = speeds(turn, speed)
                 if op in ("move", "drive", "steer"):
                     travel = a[1:3]
+            if sign < 0:
+                vs = [-v for v in vs]
         if op.startswith("motor") and travel and travel[1] != "seconds":
             # Each motor turns the whole angle. A slower one just needs longer.
             groups = {}
