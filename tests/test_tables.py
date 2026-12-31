@@ -396,6 +396,82 @@ def corner(M):
 robot.write(corner(A @ A), 1)
 a, b = p
 robot.write(round(b, 3), 1)
+---
+a = [1]
+m = [[2, 3], [4, 5]]
+a.extend(m[0])
+robot.write(str(a), 1)
+a = a + m[1]
+robot.write(str(a), 1)
+a += m[1]
+robot.write(str(a), 1)
+b = m[0] + [1]
+robot.write(str(b), 1)
+b = m[0] + m[1]
+robot.write(str(b), 1)
+b = [0] + m[0] + [9] + m[1]
+robot.write(str(b), 1)
+b = a[1:3] + m[0]
+robot.write(str(b), 1)
+b = m[0][1:] + m[0][:1]
+robot.write(str(b), 1)
+robot.write(sum(m[0] + m[1]), 1)
+flat = []
+for row in m:
+    flat += row
+robot.write(str(flat), 1)
+flat = []
+for i in range(2):
+    flat.extend(m[i])
+robot.write(str(flat), 1)
+b.extend(m.pop())
+robot.write(str(b), 1)
+m.append([2, 3])
+m.append([1, 2])
+robot.write(len(m), 1)
+m += [[5, 6]]
+robot.write(str(m[-1]), 1)
+robot.write(str(sorted(m[1] + m[0])), 1)
+robot.write(max(m[0] + [7]), 1)
+robot.write(str(sorted(m[0]) + m[1]), 1)
+---
+def f(s):
+    a = {s: 0}
+    a["z"] = 5
+    return a
+d = f("a")
+robot.write(d["z"], 1)
+robot.write(len(d), 1)
+def g(d):
+    d["q"] = 1
+    return d
+e = f("b")
+robot.write(e["b"], 1)
+for q in e:
+    robot.write(q, 1)
+---
+def row(m, i):
+    return m[i]
+def both(m):
+    return m[0] + m[1]
+def grow(a, m):
+    a.extend(m[1])
+m = [[1, 2], [3, 4]]
+robot.write(str(row(m, 1)), 1)
+robot.write(str(both(m)), 1)
+x = [0]
+grow(x, m)
+robot.write(str(x), 1)
+x = x + row(m, 0)
+robot.write(str(x), 1)
+x.extend(row(m, 0))
+robot.write(str(x), 1)
+---
+a = [5, 1]
+a.extend(sorted([3, 2]))
+a += sorted(a, reverse=True)
+a = a + sorted(a[:2])
+robot.write(str(a), 1)
 """
 
 # Lines where the EV3 would do something else than Python, or cannot do it at all: the code, then the program.
@@ -562,6 +638,24 @@ for i in range(3):
     m.append(row)
 m[0][0] = 1
 robot.write(m[1][0], 1)
+---
+GivenBack
+def pick(m, i):
+    return m[i]
+m = [[1, 2], [3, 4]]
+r = pick(m, 0)
+r.append(3)
+---
+RowCopy
+def pick(m, i):
+    return m[i]
+m = [[1, 2], [3, 4]]
+g = [pick(m, 0)]
+m[0][0] = 5
+---
+StoreFirst
+m = [[1, 2], [3, 4]]
+m[-1][0] += sum(m.pop())
 """
 
 # What stops the program, on the EV3 and in the simulator.
@@ -658,7 +752,8 @@ LINES = ("x = {}", "x += {}", "m[{} % 2][1] = {}", "m[{} % 2][{} % 2] += {}", "m
     "s = sorted(d)", "s = sorted(m[0]) + s", "s = [a + b for a, b in m]", "s = [r[0] for r in m if r[1] > {}]",
     "x = sum([a * b for a, b in m])", "m[0], m[1] = m[1], m[0]", "m[0][0], m[0][1] = m[0][1], m[0][0]", "take(m)",
     "take(rows())", "both(d, {})", "s = list(d.values())", "x = max(d.values()) + {}",
-    "for (a, b), c in zip(m, s):\n    robot.write(a + b * c, 1)")
+    "for (a, b), c in zip(m, s):\n    robot.write(a + b * c, 1)",
+    "s += m[{} % 2]", "s = s + sorted(m[{} % 2])", "s = [{}] + m[{} % 2] + [{}]")
 ROWS_START = """def tweak(q):
     q[0][1] += 1
     return 0
@@ -672,6 +767,8 @@ def low(q):
     return min(q)
 def last(q):
     return q[-1]
+def pick(q, j):
+    return q[j]
 m = [[1, 2], [3, 4], [5, 6]]
 g = [[7, 8]]
 r = [0, 1]
@@ -696,7 +793,9 @@ ROWS = ("r = m[0]", "r = m[i]", "r = list(m[0])", "r = m[1].copy()", "r = g[-1]"
     "for j in range(2):\n    robot.write(r[1], 1)\n    r = m[j]\n    m[j][1] = 4", "if i:\n    r = m[1]",
     "if i:\n    r = [2, 2]\nelse:\n    r = [3, 3]", "g[0], r = [4, 4], [5, 5]", "m[0], r = r, m[0]",
     "r, q = m[0], m[1]\nq[0] = 3", "r = m[0] if i else g[0]", "r = r + []", "r = sorted(m[1])", "g = m[:1]",
-    "r, i = [m[0][0], 1], 0", "m.reverse()", "g[0] = g[0]", "m += [r]", "m.extend([r])", "m = m + [r]")
+    "r, i = [m[0][0], 1], 0", "m.reverse()", "g[0] = g[0]", "m += [r]", "m.extend([r])", "m = m + [r]",
+    "r = pick(m, 0)", "r = pick(g, 0)", "m.append(pick(g, 0))", "r += m[0]", "r = r + m[1]", "r.extend(m[i])",
+    "r += pick(m, 1)", "r += sorted(m[0])", "r.extend(sorted(m[1]))", "r = sorted(m[0]) + sorted(m[1])")
 
 
 def compiled(source):
@@ -784,7 +883,7 @@ class Tables(TestCase):
         chance = random.Random(2)
         kept = self.compare((ROWS_START + "\n".join(chance.choices(ROWS, k=chance.randint(2, 6))) + "\n" + ROWS_END
                              for _ in range(5000 // PART)),
-                            ("RowCopy", "RowLoop", "ListName", "TableMethod", "ListCopy", "OneName", "Slice"), 25)
+                            ("RowCopy", "RowLoop", "ListName", "TableMethod", "ListCopy", "OneName", "Slice", "GivenBack"), 25)
         self.assertGreater(kept, 800 // PART)
 
 
