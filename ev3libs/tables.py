@@ -6,6 +6,8 @@ each name keeps one shape in the whole lesson:
     list      [1, 2]              a list on the EV3
     table     [[1, 2], [3, 4]]    rows of one length
     dict      {"a": 1}            two lists: the keys and the values
+    set       {1, 2}              see sets.py
+    groups    {"a": [1, 2]}       a dictionary of lists, see sets.py
     vector    np.array([1, 2])    a list that calculates
     matrix    np.eye(2)           a table that calculates
 
@@ -15,9 +17,11 @@ Where that could make a difference, the reader refuses the line and asks for lis
 
 import ast
 
+from .sets import JOINING, SET_OPERATORS, Sets
 from .steps import node, refuse, returns
 
 LISTS, TABLES, ARRAYS = ("list", "vector"), ("table", "matrix"), ("vector", "matrix")
+ROWS = {"table": "list", "matrix": "vector", "groups": "list"}      # what m[i] and g[key] are
 ELEMENTWISE = {ast.Add: "plus", ast.Sub: "minus", ast.Mult: "multiply", ast.Div: "divide", ast.Pow: "power"}
 # Python's math has these under another name, or the same. They work on one number.
 SCALAR = {**{name: name for name in ("ceil", "cos", "degrees", "exp", "fabs", "floor", "hypot", "log", "log10",
@@ -28,7 +32,8 @@ FOLDS = {"sum": "total", "min": "lowest", "max": "highest", "amin": "lowest", "a
 MAKES = ("array", "asarray", "zeros", "ones", "full", "eye", "identity", "transpose", "dot", "matmul", "linalg.inv",
          "linalg.solve")
 NUMPY = (*MAKES, *SCALAR, *FOLDS, "linalg.norm", "pi", "e", "inf")
-CHANGING = ("append", "clear", "extend", "insert", "pop", "remove", "reverse", "sort", "update", "setdefault")
+CHANGING = ("append", "clear", "extend", "insert", "pop", "remove", "reverse", "sort", "update", "setdefault",
+            "add", "discard")
 
 
 def attribute(n, *names):
@@ -43,7 +48,14 @@ def rowwise(n):
     return isinstance(n, ast.Subscript) and not isinstance(n.slice, (ast.Slice, ast.Tuple))
 
 
-class Tables:
+def copied(x):
+    """m[i].copy(), marked as a row"""
+    new = ast.copy_location(ast.Call(ast.copy_location(ast.Attribute(x, "copy", ast.Load()), x), [], []), x)
+    new.row = True
+    return new
+
+
+class Tables(Sets):
     """What each name holds, and the steps for tables, dictionaries and arrays."""
 
     # Shapes
@@ -88,6 +100,8 @@ class Tables:
                 if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
                     for t in n.targets if isinstance(n, ast.Assign) else [n.target]:
                         self.bind(t, n.value)
+                        if rowwise(t) and self.shape(n.value) == "list" and self.shape(t.value) == "dict":
+                            self.hold_lists(t.value)
                 elif isinstance(n, (ast.For, ast.comprehension)):
                     self.bind_items(n.target, n.iter)
                 elif isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name):
@@ -96,11 +110,16 @@ class Tables:
                 elif attribute(n, "append") and len(n.args) == 1 and isinstance(n.func.value, ast.Name):
                     if self.shape(n.args[0]) in LISTS:
                         self.hold(n.func.value, "table")
+                elif attribute(n, "append", "extend") and rowwise(n.func.value) and self.shape(
+                        n.func.value.value) == "dict":
+                    self.hold_lists(n.func.value.value)
                 elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in self.functions:
                     fn = self.functions[n.func.id]
                     every = [a.arg for a in fn.args.args]
                     for name, v in [*zip(every, n.args), *((k.arg, k.value) for k in n.keywords)]:
                         self.merge_shape((fn.name, name), self.shape(v))
+                        if self.shape(v) == "dict" and self.shapes.get((fn.name, name)) == "groups":
+                            self.hold_lists(v)      # add(g, a, b) puts the first list in g
             for fn in self.functions.values():
                 self.given[fn.name] = self.returned(fn)
             if before == (self.shapes, self.given):
@@ -109,12 +128,17 @@ class Tables:
     def hold(self, name, shape):
         self.merge_shape(self.key(name), shape)
 
+    def hold_lists(self, n):
+        if isinstance(n, ast.Name):
+            self.hold(n, "groups")
+
     def merge_shape(self, key, shape):
         old = self.shapes.get(key)
         if shape is None or old == shape or old == "mixed":
             return
         # xs = [] can become a table when it gets its first row.
-        self.shapes[key] = shape if old is None else "table" if {old, shape} == {"list", "table"} else "mixed"
+        self.shapes[key] = shape if old is None else {frozenset(("list", "table")): "table", frozenset(
+            ("dict", "groups")): "groups"}.get(frozenset((old, shape)), "mixed")
 
     def bind(self, target, value):
         if isinstance(target, ast.Name):
@@ -129,7 +153,12 @@ class Tables:
     def bind_items(self, target, source):
         """The shape of the items that a loop goes through."""
         if attribute(source, "items"):
+            if self.shape(source.func.value) == "groups" and isinstance(target, ast.Tuple) and len(
+                    target.elts) == 2 and isinstance(target.elts[1], ast.Name):
+                self.hold(target.elts[1], "list")
             return
+        if attribute(source, "values") and self.shape(source.func.value) == "groups" and isinstance(target, ast.Name):
+            return self.hold(target, "list")
         call = source.func.id if isinstance(source, ast.Call) and isinstance(source.func, ast.Name) else None
         if call == "enumerate" and source.args and isinstance(target, ast.Tuple) and len(target.elts) == 2:
             self.bind_items(target.elts[1], source.args[0])
@@ -139,7 +168,7 @@ class Tables:
         elif call == "reversed" and source.args:
             self.bind_items(target, source.args[0])
         elif isinstance(target, ast.Name):
-            self.hold(target, {"table": "list", "matrix": "vector"}.get(self.shape(source)))
+            self.hold(target, ROWS.get(self.shape(source)) if self.shape(source) in TABLES else None)
 
     def returned(self, fn):
         """The shape that a function gives back, or a list of shapes for several values."""
@@ -164,13 +193,18 @@ class Tables:
         if isinstance(n, (ast.ListComp, ast.GeneratorExp)):
             return "table" if self.shape(n.elt) in LISTS else "list"
         if isinstance(n, (ast.Dict, ast.DictComp)):
-            return "dict"
+            values = n.values if isinstance(n, ast.Dict) else [n.value]
+            return "groups" if any(self.shape(x) == "list" for x in values) else "dict"
+        if isinstance(n, (ast.Set, ast.SetComp)):
+            return "set"
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
             return self.array_shape(n.operand)
         if isinstance(n, ast.BinOp):
             a, b = self.shape(n.left), self.shape(n.right)
             if isinstance(n.op, ast.MatMult):
                 return self.product_shape(a, b)
+            if type(n.op) in SET_OPERATORS and "set" in (a, b):
+                return "set"
             if a in ARRAYS or b in ARRAYS:
                 return "matrix" if {a, b} & set(TABLES) else "vector"
             if isinstance(n.op, ast.Add):
@@ -180,7 +214,7 @@ class Tables:
             inside = self.shape(n.value)
             if isinstance(n.slice, ast.Slice):
                 return inside
-            return {"table": "list", "matrix": "vector"}.get(inside) if rowwise(n) else None
+            return ROWS.get(inside) if rowwise(n) else None
         if isinstance(n, ast.Attribute):
             return self.array_shape(n.value) if n.attr == "T" else None
         return self.call_shape(n) if isinstance(n, ast.Call) else None
@@ -222,7 +256,13 @@ class Tables:
                 return inside
             if f.attr == "dot" and inside in ARRAYS and len(args) == 1:
                 return self.product_shape(inside, self.shape(args[0]))
-            if f.attr in ("keys", "values") and inside == "dict":
+            if f.attr in ("keys", "values") and inside == "dict" or f.attr == "keys" and inside == "groups":
+                return "list"
+            if f.attr in JOINING and inside == "set":
+                return "set"
+            if f.attr == "split" and inside is None:
+                return "list"
+            if f.attr == "get" and inside == "groups":
                 return "list"
             return {"table": "list"}.get(inside) if f.attr == "pop" else None
         if isinstance(f, ast.Name):
@@ -230,7 +270,9 @@ class Tables:
                 given = self.given.get(f.id)
                 return None if isinstance(given, list) else given
             if f.id == "dict":
-                return "dict"
+                return "groups" if args and self.shape(args[0]) == "groups" else "dict"
+            if f.id == "set":
+                return "set"
             if f.id in ("list", "sorted"):
                 return "table" if args and self.shape(args[0]) == "table" else "list"
         return None
@@ -239,7 +281,7 @@ class Tables:
         """def f(x): x = x + 1 leaves the list of the caller alone. Give the new one a name of its own."""
         found = False
         loops = [x for b in self.body for x in ast.walk(b) if isinstance(x, (ast.ListComp, ast.GeneratorExp,
-                                                                                 ast.DictComp))]
+                                                                                 ast.DictComp, ast.SetComp))]
         for n in loops:
             for x in [x for g in n.generators for x in ast.walk(g.target) if isinstance(x, ast.Name)]:
                 # [x for x in s] leaves another x alone.
@@ -286,11 +328,6 @@ class Tables:
 
     def rows_apart(self, tree):
         """Write m[i] as m[i].copy() where the whole row is used, and a dictionary as its keys."""
-        def copied(x):
-            new = ast.copy_location(ast.Call(ast.copy_location(ast.Attribute(x, "copy", ast.Load()), x), [], []), x)
-            new.row = True
-            return new
-
         def keys(x):
             return ast.copy_location(ast.Call(ast.copy_location(ast.Attribute(x, "keys", ast.Load()), x), [], []), x)
 
@@ -298,12 +335,17 @@ class Tables:
             if rowwise(x) and isinstance(x.ctx, ast.Load) and self.shape(x.value) in TABLES and not (
                     field == "value" and rowwise(parent)):
                 return copied(x)
+            if rowwise(x) and isinstance(x.ctx, ast.Load) and self.shape(x.value) == "groups" and not (
+                    field == "value" and (rowwise(parent) and not isinstance(parent.ctx, ast.Load)
+                                          or isinstance(parent, ast.Attribute) and parent.attr in CHANGING)):
+                return copied(x)
             if attribute(x, "pop") and self.shape(x.func.value) == "table" and not isinstance(parent, ast.Expr):
                 return copied(x)
-            if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load) and self.shape(x) == "dict" and (
+            if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load) and self.shape(x) in ("dict", "groups") and (
                     field in ("iter", "comparators") or isinstance(parent, ast.Call) and isinstance(
                         parent.func, ast.Name) and field == "args" and parent.func.id not in self.functions
-                    and parent.func.id in ("sorted", "list", "sum", "min", "max", "enumerate", "zip", "len", "tuple")):
+                    and parent.func.id in ("sorted", "list", "sum", "min", "max", "enumerate", "zip", "len", "tuple",
+                                                              "set")):
                 return keys(x)
             return x
 
@@ -318,7 +360,7 @@ class Tables:
 
     def sort_out(self):
         """Note which names are lists, tables and dictionaries."""
-        self.tables, self.dicts = set(), {}
+        self.tables, self.dicts, self.groups = set(), {}, {}
         for key, shape in self.shapes.items():
             if isinstance(key, tuple) and key[1] in [a.arg for a in self.functions[key[0]].args.args]:
                 continue        # an input stands for the list that the function is called with
@@ -326,7 +368,7 @@ class Tables:
 
     def register(self, name, shape):
         """Get a name ready to hold this shape."""
-        if shape in LISTS:
+        if shape in LISTS or shape == "set":
             self.lists.add(name)
         elif shape is not None:
             self.lists.discard(name)
@@ -336,6 +378,10 @@ class Tables:
             word = name if isinstance(name, str) else name[1]
             self.dicts[name] = self.fresh(f"{word[:20]}_keys"), self.fresh(f"{word[:20]}_values")
             self.lists.update(self.dicts[name])
+        elif shape == "groups" and name not in self.groups:
+            word = name if isinstance(name, str) else name[1]
+            self.groups[name] = tuple(self.fresh(f"{word[:20]}_{part}") for part in ("keys", "starts", "items"))
+            self.lists.update(self.groups[name])
         return name
 
     def receiver(self):
@@ -371,14 +417,15 @@ class Tables:
         return self.known_as(n, place, self.dicts)
 
     def any_name(self, n, place):
-        return self.list_name(n, place) or self.table_name(n, place) or self.dict_name(n, place)
+        return (self.list_name(n, place) or self.table_name(n, place) or self.dict_name(n, place)
+                or self.group_name(n, place))
 
     def really(self, names):
         """A dictionary stands for its two lists when we look at what a line reads and changes."""
         out = set(names)
         for name in names:
             sign, word = "=" * name.startswith("="), name.lstrip("=")
-            out |= {sign + x for x in self.dicts.get(word, ())}
+            out |= {sign + x for x in (*self.dicts.get(word, ()), *self.groups.get(word, ()))}
         return out
 
     def temporary(self, shape, place):
@@ -400,7 +447,8 @@ class Tables:
         self.no_mix(n, shape)
         if self.before is None:
             self.store_first()
-        name = self.temporary(shape, place) if shape in ARRAYS else self.register(self.fresh("table"), shape)
+        name = self.temporary(shape, place) if shape in ARRAYS else self.register(self.fresh(
+            "set" if shape == "set" else "table"), shape)
         self.prepare(*self.make(name, n, place, shape))
         return name
 
@@ -421,10 +469,16 @@ class Tables:
                 if same(x.value) and (not cells or isinstance(x.slice, ast.Tuple)) or isinstance(
                         x.value, ast.Subscript) and same(x.value.value):
                     return True
+            elif isinstance(x, ast.AugAssign) and isinstance(x.target, ast.Subscript) and same(
+                    x.target.value) and self.shape(x.target.value) == "groups":
+                return True
             elif isinstance(x, ast.AugAssign) and same(x.target) and (not cells or self.shape(x.target) in ARRAYS):
                 return True
             elif isinstance(x, ast.Call):
                 f = x.func
+                if isinstance(f, ast.Attribute) and f.attr in CHANGING and isinstance(
+                        f.value, ast.Subscript) and same(f.value.value):        # g[key].append(x)
+                    return True
                 if not cells and isinstance(f, ast.Attribute) and f.attr in CHANGING and same(f.value) or isinstance(
                         f, (ast.Name, ast.Attribute)) and getattr(f, "id", getattr(f, "attr", None)) == "shuffle" and (
                         any(map(same, x.args))):
@@ -494,7 +548,13 @@ class Tables:
     def resized(self, n, source, code):
         """for row in m: … m.pop(): Python looks at the length again in each round, the EV3 does not."""
         source = source.func.value if attribute(source, "items", "keys", "values") else source
-        if not isinstance(source, ast.Name) or self.shape(source) not in (*TABLES, "dict"):
+        row = source.func.value if getattr(source, "row", False) else None
+        if isinstance(row, ast.Subscript) and isinstance(row.value, ast.Name) and self.shape(row.value) == "groups":
+            if any(self.touches(b, self.key(row.value), cells=True) for b in code):
+                refuse(n, "Do not make a list longer or shorter while going through it", "LoopResize",
+                       name=ast.unparse(row))
+            return
+        if not isinstance(source, ast.Name) or self.shape(source) not in (*TABLES, "dict", "set", "groups"):
             return
         key = self.key(source)
 
@@ -529,10 +589,10 @@ class Tables:
                 for n in self.assigned.get(key, ()))
             if self.differs(key, table, self.now) or shared and any(
                     self.touches(b, name, cells=True) for b in self.body for name in self.shapes
-                    if self.shapes[name] == "table"):
+                    if self.shapes[name] in ("table", "groups")):
                 refuse(x, "Copy the row with list()", "RowCopy", name=x.id)
-        elif self.borrowed(x):
-            self.rows_together(x, {table, self.key(x.func.value.value)})
+        elif self.borrowed(x) and not self.stays(x):
+            self.rows_together(x, {table, self.key(self.lender(x))})
         for source in self.lent(x):
             self.rows_together(x, {table, self.key(source)})
 
@@ -540,7 +600,8 @@ class Tables:
         """Where a statement makes a list with this name the row of a table."""
         found = []
         for x in ast.walk(n):
-            found += x.elts if isinstance(x, (ast.List, ast.Tuple)) else x.args if attribute(x, "append") else [
+            found += x.elts if isinstance(x, (ast.List, ast.Tuple)) else x.values if isinstance(
+                x, ast.Dict) else [x.value] if isinstance(x, ast.DictComp) else x.args if attribute(x, "append") else [
                 x.value] if isinstance(x, ast.Assign) and isinstance(x.targets[0], ast.Subscript) else []
         return [x for x in found if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Load) and self.key(x) == row]
 
@@ -550,17 +611,32 @@ class Tables:
             refuse(x, "Copy the row with list()", "RowCopy", name=ast.unparse(getattr(x, "func", x).value if getattr(
                 x, "row", False) else x))
 
-    @staticmethod
-    def borrowed(x):
-        """m[i], which belongs to a table with a name. The row of m.pop() belongs to nobody else."""
-        return getattr(x, "row", False) and isinstance(x.func.value, ast.Subscript) and isinstance(
-            x.func.value.value, ast.Name)
+    def lender(self, x):
+        """The name of the table that a row belongs to: m[i], or g.get(key, []). The row of m.pop() is free."""
+        if attribute(x, "get") and self.shape(x.func.value) == "groups":
+            name = x.func.value
+        elif getattr(x, "row", False) and isinstance(x.func.value, ast.Subscript):
+            name = x.func.value.value
+        else:
+            return None
+        return name if isinstance(name, ast.Name) else None
+
+    def borrowed(self, x):
+        return self.lender(x) is not None
+
+    def stays(self, x):
+        """g[key] = g.get(key, []) gives a row back to its own place."""
+        target = self.now.targets[0] if isinstance(self.now, ast.Assign) else None
+        key = x.args[0] if x.func.attr == "get" and x.args else getattr(x.func.value, "slice", None)
+        return isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name) and self.key(
+            target.value) == self.key(self.lender(x)) and isinstance(key, (ast.Name, ast.Constant)) and ast.dump(
+            key) == ast.dump(target.slice)
 
     def shared_row(self, value, target):
         """row = m[i] or N = M.T: refuse it if the copy could be told from the row."""
         source = value.func.value if getattr(value, "row", False) else value
         if self.borrowed(value) or isinstance(source, ast.Attribute) and isinstance(source.value, ast.Name):
-            if self.differs(self.key(target), self.key(source.value), self.now):
+            if self.differs(self.key(target), self.key(self.lender(value) or source.value), self.now):
                 if self.shape(value) in ARRAYS:
                     refuse(value, "Use copy()", "ArrayCopy", name=ast.unparse(source))
                 refuse(value, "Copy the row with list()", "RowCopy", name=ast.unparse(source))
@@ -574,7 +650,7 @@ class Tables:
             for x in (r.value for r in returns(fn)):
                 x = x.elts[number] if number is not None and isinstance(x, ast.Tuple) else x
                 if self.borrowed(x):
-                    name = x.func.value.value
+                    name = self.lender(x)
                     source = inputs.get(name.id, None if self.own_name(fn, name.id) else name)
                     found += [source] if isinstance(source, ast.Name) else []
         return found
@@ -607,16 +683,25 @@ class Tables:
         """Steps that give a name its new content."""
         if shape in LISTS:
             return self.fill(name, n, place)
-        return self.from_part(n, {"dict": self.fill_dict, "table": self.fill_table, "matrix": self.fill_array}[shape](
-            name, n, place))
+        fill = {"dict": self.fill_dict, "set": self.fill_set, "groups": self.fill_groups, "table": self.fill_table,
+                "matrix": self.fill_array}.get(shape)
+        if fill is None:
+            refuse(n, "Use a list", "ListUse", name=ast.unparse(n)[:40])
+        return self.from_part(n, fill(name, n, place))
 
-    def answered(self, call):
+    def answered(self, call, shape=None):
         """The table, dictionary or array that a function gives back."""
-        return self.register(self.answer_name(call.func.id, "list"), self.answers[call.func.id])
+        given = self.answers[call.func.id]
+        if shape not in (None, given):
+            refuse(call, f"Keep one kind of list in {call.func.id}", "ShapeMixed", name=call.func.id)
+        return self.register(self.answer_name(call.func.id, "list"), given)
 
     def copy_steps(self, name, source, shape):
-        if shape == "dict":
-            return [step for to, x in zip(self.dicts[name], self.dicts[source]) for step in (
+        if shape == "set":
+            return [node("delete_all", name), *self.copied(name, source)]
+        if shape in ("dict", "groups"):
+            names = self.dicts if shape == "dict" else self.groups
+            return [step for to, x in zip(names[name], names[source]) for step in (
                 node("delete_all", to), *self.copied(to, x))]
         return [node("copy_array", source, name)]
 
@@ -668,7 +753,7 @@ class Tables:
     def add_row(self, name, x, place):
         """Steps that put one more row in a table."""
         shape = self.shape(x)
-        if shape in TABLES or shape == "dict":
+        if shape in TABLES or shape in ("dict", "set", "groups"):
             refuse(x, "Put numbers or text in the rows", "ListNested")
         if shape is None:
             refuse(x, "Every row of a table is a list", "TableRow")
@@ -747,7 +832,7 @@ class Tables:
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
             if n.func.id in self.functions:
                 step = self.apply(n, place, False)
-                return [step, *self.copy_steps(name, self.answered(n), "dict")]
+                return [step, *self.copy_steps(name, self.answered(n, "dict"), "dict")]
             if n.func.id == "dict" and not n.args:
                 return out + [node("append", x, to) for k in n.keywords if k.arg for x, to in (
                     (k.arg, keys), (self.expr(self.plain_value(n, k.value), place), values))]
@@ -770,13 +855,14 @@ class Tables:
     def dict_value(self, n, place):
         """d.get(key, 0) as a value."""
         name, op, args = self.dict_name(n.func.value, place), n.func.attr, n.args
-        if op == "get" and len(args) == 2 and not n.keywords:
+        if op == "get" and len(args) in (1, 2) and not n.keywords:
             key = self.expr(args[0], place)
             if isinstance(key, dict) and self.before is not None:
                 key = self.simple(key, place)
             key = self.once(key, "key")
             return node("choose", node("contains", key, self.dicts[name][0]), self.look(name, key),
-                        self.once(self.expr(self.plain_value(n, args[1]), place), "value"))
+                        self.once(self.expr(self.plain_value(n, args[1]), place), "value") if len(
+                            args) == 2 else node("nothing"))
         if op == "get":
             refuse(n, "Give get a second value", "DictGet", name=ast.unparse(args[0]) if args else "key")
         if op == "pop":
@@ -831,6 +917,10 @@ class Tables:
     def row_steps(self, name, n, place):
         """Steps that take one row out of a table: m[i].copy() or m.pop(i).copy()"""
         source = n.func.value
+        group = self.group_row(source, place)
+        if group:
+            at, _, _ = self.group_at(group[0], self.expr(group[1], place))
+            return self.group_copy(name, group[0], at)
         if attribute(source, "pop"):
             table = self.table_name(source.func.value, place)
             if table is None:

@@ -23,6 +23,10 @@ COPIES = MOVES | {ev.opMove8_32: "bi", ev.opMove32_8: "ib", ev.opMove8_F: "bf", 
                   ev.opMove16_8: "hb", ev.opMove16_32: "hi", ev.opMove32_16: "ih"}
 
 
+WHOLE = {ev.opAnd32: int.__and__, ev.opOr32: int.__or__, ev.opXor32: int.__xor__,
+         ev.opDiv32: lambda a, b: abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)}
+
+
 def execute(image, *, motor=True, sensors=None, shown=None):
     """Return the files, the result code and the motor readings.
 
@@ -117,11 +121,16 @@ def execute(image, *, motor=True, sensors=None, shown=None):
                 elif op == ev.opRead32:
                     data, start = place()
                     write("i", struct.unpack_from("<i", data, start + 4 * read("h"))[0])
+                elif op == ev.opRead8:
+                    data, start = place()
+                    write("b", struct.unpack_from("<b", data, start + read("b"))[0])
                 elif op == ev.opRandom:
                     write("h", chance.randint(read("h"), read("h")))
                 elif op == ev.opUI_Button:
                     read("b"), read("b")
                     write("b", 0)
+                elif op in WHOLE:
+                    write("i", WHOLE[op](read("i"), read("i")))
                 elif op in SUMS:
                     kind, f = SUMS[op]
                     write(kind, f(read(kind), read(kind)))
@@ -154,8 +163,9 @@ def execute(image, *, motor=True, sensors=None, shown=None):
                     if action == ev.READ_CONTENT[0]:
                         _, data, start, size = read("h"), arrays[read("h")][1], read(), read()
                         body, at = place()
-                        for i in range(0, size, 4):
-                            struct.pack_into("<i", body, at + i, data[(start + i) // 4] or 0)
+                        for i in range(0, size, 4):     # the firmware puts zeros after the end
+                            word = (start + i) // 4
+                            struct.pack_into("<i", body, at + i, data[word] or 0 if word < len(data) else 0)
                         continue
                     kind = {ev.CREATE32[0]: "i", ev.CREATE16[0]: "h", ev.CREATEF[0]: "f"}[action]
                     handle = len(arrays) + 1

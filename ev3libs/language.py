@@ -21,7 +21,10 @@ WORDS = {"print": "print({0})", "break": "break", "continue": "continue", "leave
          "highest": "max({1})", "atan2": "math.degrees(math.atan2({0}, {1}))", "columns": "len({2}[{0} - 1])",
          "cell": "{3}[{0} - 1][{1} - 1]", "put": "{4}[{0} - 1][{1} - 1] = {3}", "row": "{4} = list({3}[{0} - 1])",
          "set_row": "{3}[{0} - 1] = list({4})", "add_row": "{3}.append(list({2}))", "delete_row": "{2}.pop({0} - 1)",
-         "pairs": "dict(zip({2}, {3}))", "copy_array": "{3} = {2}.copy()", "matmul": "{5} = {3} @ {4}",
+         "nothing": "None", "is_none": "({0} is None)", "gcd": "math.gcd({0}, {1})",
+         "power_mod": "pow({0}, {1}, {2})",
+         "letter": "{1}[{0} - 1]", "part": "{0}[{1} - 1:{2}]", "members": "str({1})", "fail": "assert False, {0}",
+         "groups": "str({3})", "pairs": "dict(zip({2}, {3}))", "copy_array": "{3} = {2}.copy()", "matmul": "{5} = {3} @ {4}",
          "dot": "({2} @ {3})", "transpose": "{3} = {2}.T", "full": "{4} = np.full(({1}, {2}), {0})",
          "identity": "{2} = np.eye({0})", "solve": "{7} = np.linalg.solve({4}, {5})"}
 SYMBOLS = {"plus": "+", "minus": "-", "multiply": "*", "divide": "/", "power": "**"}
@@ -141,6 +144,8 @@ def render(b):
         operation, name, _, to = b["args"]
         return f"{to} = {a[2]} {'-' if operation == 'from' else '/'} {name}" if operation in ("from", "into") else (
             f"{to} = {name} {SYMBOLS[operation]} {a[2]}")
+    if op == "bits":
+        return f"({a[1]} {dict(zip(('and', 'or', 'xor'), '&|^'))[b['args'][0]]} {a[2]})"
     if op in WORDS:
         return WORDS[op].format(*a, *(v for v in b["args"] if isinstance(v, str)))
     if op == "apply":

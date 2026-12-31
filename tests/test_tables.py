@@ -573,7 +573,7 @@ m = [[1, 2]]
 m = {}
 ---
 DictValue
-d = {"a": [1, 2]}
+d = {"a": [[1, 2]]}
 ---
 DictMake
 d = dict([("a", 1)])
@@ -583,7 +583,7 @@ d = {}
 d.setdefault("a", 1)
 ---
 DictGet
-d = {}
+d = {"a": [1]}
 x = d.get("a")
 ---
 ArrayCopy

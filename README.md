@@ -45,8 +45,8 @@ print(lesson.simulate())
 lesson.save("Lesson.rbf")
 ```
 
-Lessons can use tables such as `[[1, 2], [3, 4]]`, dictionaries,
-`math.atan2` and a small part of numpy.
+Lessons can use tables such as `[[1, 2], [3, 4]]`, dictionaries, sets,
+`deque`, `None`, `math.atan2` and a small part of numpy.
 
 ```python
 lesson = Lesson.from_python("""

@@ -6,7 +6,7 @@ WATCHES = 0         # gives other stacks and the sensors time in every round
 CALCULATES = -1     # only works with stored values, so it runs at full speed
 THINKING = {"mark", "set", "change", "append", "insert", "replace", "delete", "delete_all", "sort", "if", "if_else",
             "repeat", "forever", "until", "call", "print", "break", "continue", "leave", "return",
-            "put", "row", "set_row", "add_row", "delete_row", "combine", "spread", "copy_array", "matmul", "transpose",
+            "fail", "put", "row", "set_row", "add_row", "delete_row", "combine", "spread", "copy_array", "matmul", "transpose",
             "full", "identity", "solve"}
 MOVING = {"random", "timer", "degrees", "speed"}      # values that change by themselves
 

@@ -198,6 +198,15 @@ PYTHON_OPERATIONS = {op: dict(kind=kind, args=args) for op, kind, args in (
     ("occurs", "value", dict(value=1, name="@scores")),
     ("sort", "action", dict(name="@scores", descending=False)),
     ("atan2", "value", dict(y=1, x=1)),                 # in degrees, as robot.math("atan", x)
+    ("nothing", "value", {}),                           # None
+    ("is_none", "bool", dict(value=1)),
+    ("bits", "value", dict(operation="and or xor".split(), a=6, b=3)),
+    ("gcd", "value", dict(a=12, b=18)),
+    ("power_mod", "value", dict(a=2, b=10, n=7)),
+    ("letter", "value", dict(index=1, text="Hello")),
+    ("part", "value", dict(text="Hello", first=1, last=2)),
+    ("members", "value", dict(name="@scores")),         # a set as text
+    ("fail", "action", dict(text="")),
     # A table keeps its rows one after the other. Every row has as many items as the first.
     ("cell", "value", dict(row=1, column=1, name="@table")),
     ("columns", "value", dict(row=1, name="@table")),
@@ -207,6 +216,8 @@ PYTHON_OPERATIONS = {op: dict(kind=kind, args=args) for op, kind, args in (
     ("add_row", "action", dict(source="@scores", name="@table")),
     ("delete_row", "action", dict(row=1, name="@table")),
     ("pairs", "value", dict(name="@scores", values="@scores")),
+    # A dictionary of lists: the keys, where the list of each key begins, and the items of all lists.
+    ("groups", "value", dict(name="@scores", starts="@scores", values="@scores")),
     # Arrays are tables, or lists for vectors. The result goes to the last name.
     ("combine", "action", dict(operation="plus minus multiply divide".split(), a="@array", b="@array", to="@array")),
     ("spread", "action", dict(operation="plus minus multiply divide power from into".split(), a="@array", value=2,

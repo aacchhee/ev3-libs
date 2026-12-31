@@ -9,6 +9,7 @@ from .operations import HELD, MAX_MARK, NUMBERS, OPERATIONS, TABLE_STEPS, wheel_
 from .language import event_initializers, every, parameters, validate
 from .loops import CALCULATES, pace
 from .wording import TEXT_LIMIT, ascii_text, number_text
+from .words import power_mod
 
 BUTTONS, COLORS = NUMBERS["button"], NUMBERS["color"]
 COMPARE = {"<": operator.lt, ">": operator.gt, "=": operator.eq,
@@ -34,6 +35,8 @@ SOUNDS = {"chime": (660, .35), "click": (900, .06), "alert": (330, .45), "pop": 
 
 
 def number(value, lo=-1e9, hi=1e9):
+    if value is None:
+        raise ValueError("None is not a number")
     if type(value) not in (float, int):
         raise ValueError("Use a number here, not " + ("text" if isinstance(value, str) else "a yes/no value"))
     if not lo <= value <= hi:
@@ -52,7 +55,7 @@ def text(value):
     """Spell a value like the EV3 screen."""
     if isinstance(value, str):
         return ascii_text(value)[:TEXT_LIMIT]
-    return number_text(value)
+    return "None" if value is None else number_text(value)
 
 
 def spelled(items):
@@ -117,6 +120,7 @@ def solve(a, b):
     return flat(out) if vector else out
 
 
+BITS = {"and": operator.and_, "or": operator.or_, "xor": operator.xor}
 SPREAD = {"power": lambda x, y: power(x, y), "from": lambda x, y: y - x, "into": lambda x, y: y / x}
 
 
@@ -256,6 +260,8 @@ class Scope(dict):
 
 def kept(value, kind):
     """The value as the brick stores it: 1 for yes beside numbers, and no or "0" for something without a value yet."""
+    if value is None:
+        return None
     if kind == "t":
         return value if isinstance(value, str) else "0"
     return value if isinstance(value, str) or kind is None else bool(value) if kind == "b" else (
@@ -286,6 +292,8 @@ class Machine:
         self.calling = {}
         self.ready = {}     # value -> the same with its inputs worked out
         from .native import Kinds
+        # With None in a lesson, a function without a return gives None.
+        self.nothing = any(b["op"] in ("nothing", "is_none") for b in every(self.program))
         self.scopes = {}    # what a value is on the brick, and the inputs of the function it calls
         try:
             self.kinds = Kinds(self.program)
@@ -384,7 +392,8 @@ class Machine:
         env = Scope((name, kept(v, kinds.get(name))) for name, v in zip(args, vals))
         env.kinds = kinds
         end = yield from self.execute(fn["body"], env, depth + 1)
-        return kept(end[1], answer) if isinstance(end, tuple) else EMPTY[answer]
+        return kept(end[1], answer) if isinstance(end, tuple) else (
+            None if self.nothing and answer != "b" else EMPTY[answer])
 
     def value(self, v, env):
         if not isinstance(v, dict):
@@ -408,9 +417,32 @@ class Machine:
                 if op != "equal":
                     raise ValueError("Compare a number with a number")
                 return all(isinstance(x, str) for x in a) and text(a[0]) == text(a[1])
+            if None in a and op != "equal":
+                raise ValueError("None is not a number")
             return BINARY[op](*a)
         if op == "not":
             return not a[0]
+        if op in ("nothing", "is_none"):
+            return a[0] is None if a else None
+        if op == "bits":
+            return BITS[a[0]](*(integer(count(x), -1e9, 1e9) for x in a[1:]))
+        if op in ("gcd", "power_mod"):
+            return (math.gcd if op == "gcd" else power_mod)(*(integer(count(x), -1e9, 1e9) for x in a))
+        if op in ("letter", "part"):
+            words, where = a[op == "letter"], a[:1] if op == "letter" else a[1:]
+            if not isinstance(words, str):
+                raise ValueError("Use text here, not a number")
+            words, where = text(words), [integer(x, -1e9, 1e9) for x in where]
+            if op == "part":
+                return words[max(where[0], 1) - 1:max(where[1], 0)]
+            return words[self.position(where[0], len(words)) - 1]
+        if op == "members":
+            items = self.lists.get(a[0], [])
+            return ("{" + ", ".join(map(piece, items)) + "}")[:TEXT_LIMIT] if items else "set()"
+        if op == "groups":
+            keys, starts, items = (self.lists.get(name, []) for name in a)
+            lists = (items[first - 1:last - 1] for first, last in zip(starts, [*starts[1:], len(items) + 1]))
+            return ("{" + ", ".join(f"{piece(key)}: {spelled(x)}" for key, x in zip(keys, lists)) + "}")[:TEXT_LIMIT]
         if op == "random":
             return self.rng.randint(*(integer(x, -1000000, 1000000) for x in a))
         if op == "join":
@@ -626,13 +658,15 @@ class Machine:
             items = self.lists.setdefault(a[0], [])
             if any(isinstance(x, str) for x in items):
                 raise ValueError("Only numbers can be sorted")
+            if None in items:
+                raise ValueError("None is not a number")
             items.sort(reverse=a[1])
         elif op in ("append", "delete", "delete_all", "insert", "replace"):
             name = a[1] if op == "replace" else a[-1]
             items = self.lists.setdefault(name, [])
             if op in ("append", "insert", "replace"):
                 at = 2 if op == "replace" else 0
-                if not isinstance(a[at], (str, int, float)):
+                if a[at] is not None and not isinstance(a[at], (str, int, float)):
                     raise ValueError("Store numbers or text in lists")
                 a = [*a[:at], kept(a[at], self.kinds and self.kinds.lists.get(name)), *a[at + 1:]]
             if op == "append":
@@ -649,6 +683,8 @@ class Machine:
                 raise ValueError("List is full")
         elif op in TABLE_STEPS:
             self.table(op, a)
+        elif op == "fail":
+            raise ValueError("Assertion failed" + (f": {text(a[0])}" if a[0] != "" else ""))
         elif op == "wait":
             return number(a[0], 0, 3600)
         elif op == "mark":

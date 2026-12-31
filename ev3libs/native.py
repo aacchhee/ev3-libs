@@ -29,6 +29,7 @@ from .language import event_initializers, parameters, validate
 from .loops import CALCULATES, pace
 from .machine import BINARY, BUTTONS, COLORS, MATH, PRINT_LINES, PRINT_WIDTH, SOUNDS, TESTS, power
 from .wording import TEXT_LIMIT, ascii_text, number_text
+from .words import NAN, NOTHING, Words, quoted
 
 EV3_KEYS = {"up": 1, "center": 2, "down": 3, "right": 4, "left": 5}
 TEXT_BYTES = TEXT_LIMIT + 2         # terminator, then a multiple of four
@@ -94,10 +95,6 @@ def slot(space, offset):
     return bytes([0x83 | head]) + struct.pack("<I", offset)
 
 
-def quoted(text):
-    return b"\x80" + text.encode("ascii") + b"\0"
-
-
 def whole(x):
     """Round halves away from zero, like the firmware."""
     return int(math.copysign(math.floor(abs(x) + .5), x))
@@ -136,7 +133,7 @@ class Kinds:
         self.variables, self.lists = {}, {}
         self.tables = {name for b in every(program, values=True) for name, default in zip(
             b["args"], OPERATIONS[b["op"]]["args"].values()) if default == "@table"}
-        self.path = ()
+        self.path, self.empty = (), set()
         while True:
             before = dict(self.variables), dict(self.lists), set(self.tables)
             self.visits = 0
@@ -145,30 +142,45 @@ class Kinds:
                     self.walk([stack], {}, ())      # an event has inputs, too
             if before == (self.variables, self.lists, self.tables):
                 break
+        # Only None was ever stored there.
+        self.empty = {(id(table), name) for table in (self.variables, self.lists)
+                      for name, kind in table.items() if kind == "o"}
+        for table in (self.variables, self.lists):
+            table.update({name: "n" for name, kind in table.items() if kind == "o"})
 
     def merge(self, table, name, kind):
         old = table.get(name)
         if kind is None or old == kind:
             return
-        if old is None:
+        if old is None or old == "o" and kind != "b":
             table[name] = kind
+        elif kind == "o":           # None fits a number and a text, but not yes/no
+            table[name] = "n" if old == "b" else old
         elif "t" in (old, kind):
             raise Unsupported(f"Keep numbers and text apart in {name}")
         else:
             table[name] = "n"
+
+    def stored(self, table, name):
+        """The kind of a variable or a list. While a My Block is walked again, None still fits every kind."""
+        return "o" if self.path and (id(table), name) in self.empty else table.get(name)
 
     def of(self, v, env):
         if not isinstance(v, dict):
             return "t" if isinstance(v, str) else "b" if isinstance(v, bool) else "n"
         op, args = v["op"], v["args"]
         if op == "variable":
-            return env[args[0]] if args[0] in env else self.variables.get(args[0])
+            return env[args[0]] if args[0] in env else self.stored(self.variables, args[0])
         if op in ("item", "cell"):
-            return self.lists.get(args[-1])
+            return self.stored(self.lists, args[-1])
         if op == "args":
             raise Unsupported("Use several inputs only when calling a My Block")
-        if op in ("join", "items", "decimals", "copies", "pairs"):
+        if op in ("letter", "part") and self.of(args[op == "letter"], env) in ("n", "b"):
+            raise Unsupported("Use text here, not a number")
+        if op in ("join", "items", "decimals", "copies", "pairs", "members", "groups", "letter", "part"):
             return "t"
+        if op == "nothing":
+            return "o"
         if op == "plus":
             kinds = [self.of(x, env) for x in args]
             if "t" in kinds and set(kinds) & {"n", "b"}:
@@ -176,6 +188,8 @@ class Kinds:
             return "t" if "t" in kinds else "n"
         if op == "choose":
             kinds = {self.of(x, env) for x in args[1:]} - {None}
+            if "o" in kinds and len(kinds) > 1:
+                kinds = kinds - {"o"} - ({"b"} if "t" not in kinds else set()) or {"n"}
             if "t" in kinds and len(kinds) > 1:
                 raise Unsupported("Keep numbers and text apart in if … else")
             return kinds.pop() if len(kinds) == 1 else "n" if kinds else None
@@ -274,7 +288,7 @@ class Facts:
     drawn: bool = False
 
 
-class Compiler(Arrays):
+class Compiler(Arrays, Words):
     def __init__(self, program, kinds, facts=None, capture=None):
         self.program, self.kinds = program, kinds
         self.required = PortRequirements()
@@ -282,6 +296,7 @@ class Compiler(Arrays):
         self.pace = pace(program)
         self.first_start, self.initializers = event_initializers(program)
         self.ops = {b["op"] for b in every(program)}
+        self.nothing = any(b["op"] in ("nothing", "is_none") for b in every(program, values=True))
         self.stacks = [s for s in program if s["op"] != "define"]
         self.hats = [s for s in self.stacks if s["op"] not in ("start", "receive")]
         self.many = len(self.stacks) > 1
@@ -298,6 +313,7 @@ class Compiler(Arrays):
         self.quit, self.halt, self.lock = (self.share(1) for _ in range(3))
         self.running = {id(s): self.share(1) for s in self.stacks}
         self.pair, self.volume = self.share(1), self.share(1)
+        self.reason = self.share(TEXT_BYTES, 4) if "fail" in self.ops else None
         self.brakes = {p: self.share(1) for p in "ABCD"}
         self.turns = {p: self.share(1) for p in "ABCD"}     # commands so far, to notice a new one
         self.speeds = {p: self.share(4) for p in "ABCD"}
@@ -464,6 +480,10 @@ class Compiler(Arrays):
             """A number in a calculation, where yes counts as 1 as in Python."""
             return self.number(x, env, logical=True)
 
+        if op == "nothing":
+            return NAN
+        if op in ("bits", "gcd", "power_mod"):
+            return getattr(self, op)(a, env)
         if op == "power":
             return self.power(count(a[0]), count(a[1]))
         if op == "atan2":
@@ -630,6 +650,7 @@ class Compiler(Arrays):
             self.jump(ev.opJr_Gteq32, done, i, size)
             with self.scratch():
                 x = self.load(name, i)
+                self.needs_value(x)
                 if op == "total":
                     t.emit(ev.opAddF, out, x, out)
                 else:
@@ -678,6 +699,10 @@ class Compiler(Arrays):
                         same = t.take(1)
                         t.emit(ev.opStrings, ev.COMPARE, item, x, same)
                         self.jump(ev.opJr_False, after, same)
+                    elif self.nothing:
+                        same = self.label()
+                        self.equal(item, x, same, after)
+                        t.label(same)
                     else:
                         self.jump(ev.opJr_NeqF, after, item, x)
                 if op == "occurs":
@@ -727,6 +752,7 @@ class Compiler(Arrays):
             t.label(following)
             self.jump(ev.opJr_Gteq32, done, i, size)
             t.emit(ev.opArray_Read, handle, i, x)
+            self.needs_value(x)
             t.emit(ev.opMove32_32, i, j)
             t.label(shift)
             self.jump(ev.opJr_Lteq32, place, j, 0)
@@ -798,6 +824,7 @@ class Compiler(Arrays):
             if not low <= x <= high:
                 raise Unsupported(message or f"Choose a number from {low} to {high}")
             return x
+        self.needs_value(x)
         self.jump(ev.opJr_LtF, self.fault(Result.VALUE), x, real(low))
         self.jump(ev.opJr_GtF, self.fault(Result.VALUE), x, real(high))
         return x
@@ -854,6 +881,8 @@ class Compiler(Arrays):
             text = v if isinstance(v, str) else number_text(v)
             return quoted(ascii_text(text)[:TEXT_LIMIT])
         kind = self.kinds.of(v, env.kinds)
+        if v["op"] == "nothing":
+            return quoted(NOTHING)
         if kind != "t":
             return self.spelled(self.number(v, env, logical=True), kind)
         op, a = v["op"], v["args"]
@@ -877,6 +906,7 @@ class Compiler(Arrays):
             if not isinstance(x, bytes):
                 return quoted(f"{x + 0:{a[1]}}")
             out, plain = t.take(4, 8), self.number_slot()
+            self.needs_value(x)
             t.emit(ev.opAddF, x, real(0), plain)
             t.emit(ev.opStrings, ev.VALUE_FORMATTED, plain, quoted("%" + a[1]), 32, out)
             return out
@@ -888,8 +918,10 @@ class Compiler(Arrays):
             return out
         if op == "items":
             return self.listed(a[0])
-        if op == "pairs":
-            return self.listed(*a)
+        if op in ("pairs", "members", "groups"):
+            return self.listed(*a, braces=True)
+        if op in ("letter", "part"):
+            return getattr(self, op)(a, env)
         return self.cell(a, env) if op == "cell" else self.item(a, env)
 
     def spelled(self, x, kind="n"):
@@ -898,6 +930,14 @@ class Compiler(Arrays):
         if not isinstance(x, bytes):
             return quoted(number_text(bool(x) if kind == "b" else x))
         out, done, other = t.take(4, 6), self.label(), self.label()
+        if self.nothing:
+            empty, there = self.label(), self.label()
+            self.jump(ev.opJr_Nan, empty, x)
+            self.goto(there)
+            t.label(empty)
+            t.emit(ev.opStrings, ev.DUPLICATE, quoted(NOTHING), out)
+            self.goto(done)
+            t.label(there)
         if kind == "b":
             self.jump(ev.opJr_EqF, other, x, real(0))
             t.emit(ev.opStrings, ev.DUPLICATE, quoted("True"), out)
@@ -947,6 +987,8 @@ class Compiler(Arrays):
             return self.compare(SIGNS[op], *(self.number(x, env, logical=True) for x in a), yes, no)
         if op == "contains":
             return self.contains(a[0], a[1], env, yes, no)
+        if op == "is_none":
+            return self.is_none(a[0], env, yes, no)
         if op == "button_is":
             key = t.take(1)
             t.emit(ev.opUI_Button, ev.PRESSED, EV3_KEYS[a[0]], key)
@@ -969,12 +1011,23 @@ class Compiler(Arrays):
             return self.compare(a[1], x, limit, yes, no)
         if self.kinds.of(v, env.kinds) == "t":
             size = t.take(2)
-            t.emit(ev.opStrings, ev.GET_SIZE, self.text(v, env), size)
+            words = self.text(v, env)
+            t.emit(ev.opStrings, ev.GET_SIZE, words, size)
+            if self.nothing:
+                same = t.take(1)
+                t.emit(ev.opStrings, ev.COMPARE, words, quoted(NOTHING), same)
+                self.jump(ev.opJr_True, no, same)
             self.jump(ev.opJr_Gt16, yes, size, 0)
             return self.goto(no)
-        self.compare("=", self.number(v, env, logical=True), 0, no, yes)
+        x = self.number(v, env, logical=True)
+        if self.nothing and isinstance(x, bytes):
+            self.jump(ev.opJr_Nan, no, x)
+        self.compare("=", x, 0, no, yes)
 
     def compare(self, sign, x, y, yes, no):
+        if self.nothing and sign == "=":
+            return self.equal(x, y, yes, no)
+        self.needs_value(x, y)
         self.jump(JUMPS[sign], yes, real(x), real(y))
         self.goto(no)
 
@@ -1569,9 +1622,11 @@ class Compiler(Arrays):
                 self.store(name, position, value)
                 t.emit(ev.opAdd32, size, 1, size)
 
-    def listed(self, name, values=None):
-        """Spell a list like Python does, cut to the longest text. With values it is a dictionary."""
+    def listed(self, name, *more, braces=False):
+        """Spell a list like Python does, cut to the longest text. With braces it is a set, or with more
+        lists a dictionary: the keys and the values, or the keys, where the list of each begins, and all items."""
         t = self.t
+        starts, values = more if len(more) == 2 else (None, *more) if more else (None, None)
         size, width = self.lists[name][2], self.widths.get(name)
         out, both = t.take(4, WORDS), t.take(4, WORDS * 2)
         end = slot(0, t.top - WORDS * 8 + TEXT_LIMIT)
@@ -1583,19 +1638,61 @@ class Compiler(Arrays):
             t.emit(ev.opMove8_8, 0, end)
             t.emit(ev.opStrings, ev.DUPLICATE, both, out)
 
-        def item(name):
+        def item(name, i):
             value, kind = self.load(name, i), self.lists[name][0]
-            if kind == "t":
+            if kind == "t" and self.nothing:
+                same, other, after = t.take(1), self.label(), self.label()
+                t.emit(ev.opStrings, ev.COMPARE, value, quoted(NOTHING), same)
+                self.jump(ev.opJr_False, other, same)
+                add(value)
+                self.goto(after)
+                t.label(other)
+                add(quoted("'"))
+                add(value)
+                add(quoted("'"))
+                t.label(after)
+            elif kind == "t":
                 add(quoted("'"))
                 add(value)
                 add(quoted("'"))
             else:
                 add(self.spelled(value, kind))
 
-        t.emit(ev.opStrings, ev.DUPLICATE, quoted("[" if values is None else "{"), out)
+        def group(i):
+            add(quoted(": ["))
+            j, following, limit = t.take(4), t.take(4), t.take(4)
+            begin, rest, last, over = self.load(starts, i), self.label(), self.label(), self.label()
+            t.emit(ev.opMoveF_32, begin, j)
+            t.emit(ev.opSub32, j, 1, j)
+            begin = t.take(4)
+            t.emit(ev.opMove32_32, j, begin)
+            t.emit(ev.opAdd32, i, 1, following)
+            t.emit(ev.opMove32_32, self.lists[values][2], limit)
+            self.jump(ev.opJr_Gteq32, last, following, size)
+            t.emit(ev.opMoveF_32, self.load(starts, following), limit)
+            t.emit(ev.opSub32, limit, 1, limit)
+            t.label(last)
+            t.label(rest)
+            self.jump(ev.opJr_Gteq32, over, j, limit)
+            with self.scratch():
+                first, full = self.label(), self.label()
+                self.jump(ev.opJr_Eq32, first, j, begin)
+                add(quoted(", "))
+                t.label(first)
+                item(values, j)
+                t.emit(ev.opStrings, ev.GET_SIZE, out, length)
+                self.jump(ev.opJr_Lt16, full, length, TEXT_LIMIT)
+                t.emit(ev.opMove32_32, limit, j)
+                t.label(full)
+            t.emit(ev.opAdd32, j, 1, j)
+            self.goto(rest)
+            t.label(over)
+            add(quoted("]"))
+
+        t.emit(ev.opStrings, ev.DUPLICATE, quoted("{" if braces else "["), out)
         t.emit(ev.opMove32_32, 0, i)
         column = self.place_of() if width else None
-        with self.guarded(name, *([values] if values else [])):
+        with self.guarded(name, *more):
             count = self.count_of(name) if width else size
             t.label(again)
             self.jump(ev.opJr_Gteq32, done, i, count)
@@ -1609,10 +1706,12 @@ class Compiler(Arrays):
                     self.jump(ev.opJr_Neq32, inside, column, 0)
                     add(quoted("["))
                     t.label(inside)
-                item(name)
-                if values:
+                item(name, i)
+                if starts:
+                    group(i)
+                elif values:
                     add(quoted(": "))
-                    item(values)
+                    item(values, i)
                 if width:
                     inside = self.label()
                     t.emit(ev.opAdd32, column, 1, column)
@@ -1624,7 +1723,12 @@ class Compiler(Arrays):
             t.emit(ev.opStrings, ev.GET_SIZE, out, length)
             self.jump(ev.opJr_Lt16, again, length, TEXT_LIMIT)
             t.label(done)
-        add(quoted("]" if values is None else "}"))
+        add(quoted("}" if braces else "]"))
+        if braces and not more:
+            filled = self.label()
+            self.jump(ev.opJr_Neq32, filled, size, 0)
+            t.emit(ev.opStrings, ev.DUPLICATE, quoted("set()"), out)
+            t.label(filled)
         return out
 
     # Screen and sound
@@ -1841,6 +1945,9 @@ class Compiler(Arrays):
             self.call(b, env, end)
         elif op == "sort":
             self.sort(*a)
+        elif op == "fail":
+            t.emit(ev.opStrings, ev.DUPLICATE, self.text(a[0], env), self.reason)
+            self.goto(self.fault(Result.ASSERTION))
         elif op in TABLE_STEPS:
             self.change_table(op, a, env)
         elif op == "print":
@@ -2071,9 +2178,9 @@ class Compiler(Arrays):
         kind = self.kinds.of(v, env.kinds) or "n"
         if kind == "t":
             answer = Value("t", self.t.take(4, WORDS))
-            self.t.emit(ev.opStrings, ev.DUPLICATE, quoted("0"), answer.code)
+            self.t.emit(ev.opStrings, ev.DUPLICATE, quoted(NOTHING if self.nothing else "0"), answer.code)
         else:
-            answer = Value(kind, self.number_slot(0))
+            answer = Value(kind, self.number_slot(NAN if self.nothing and kind != "b" else 0))
         self.call(v, env, env.end, answer)
         return answer
 
@@ -2423,6 +2530,10 @@ class Compiler(Arrays):
             after = self.label()
             self.jump(ev.opJr_Neq8, after, self.pending, number)
             t.emit(ev.opUI_Draw, ev.TEXT, 1, 2, 40, quoted(code.message(port, limit=limit)))
+            if code == Result.ASSERTION:
+                t.emit(ev.opUI_Draw, ev.SELECT_FONT, FONTS["small"][0])
+                t.emit(ev.opUI_Draw, ev.TEXT, 1, 2, 56, self.reason)
+                t.emit(ev.opUI_Draw, ev.SELECT_FONT, 0)
             t.label(after)
         t.emit(ev.opUI_Draw, ev.UPDATE)
         shown, small = t.take(2), self.label()

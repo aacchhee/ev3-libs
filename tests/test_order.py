@@ -76,7 +76,8 @@ class Screen:
         self.lines, self.space, self.ticks = [], {}, 0
 
     def write(self, value, line=1):
-        self.lines.append(text(value.item() if hasattr(value, "item") else value))
+        self.lines.append(str(value) if isinstance(value, (list, dict, set)) else text(
+            value.item() if hasattr(value, "item") else value))
 
     def tick(self):
         self.ticks += 1

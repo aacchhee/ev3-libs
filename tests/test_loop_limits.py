@@ -295,13 +295,14 @@ class PythonLoops(TestCase):
         look = "def look(n):\n    robot.write(n, 9)\n    return n\nx = 0\n"
         for line, shown in (("x = bool(look(2) or x)", [2]), ("x = bool(x or look(0))", [0]), ("x = look(0) or look(3)", [0, 3]),
                             ("x = look(2) or look(3)", [2]), ("if not (look(0) or x):\n    robot.write('no', 1)", [0, "no"]),
-                            ("while not (look(4) or x):\n    x += 1", [4]), ("x = (look(2) or 1) + look(5)", [2, 5])):
+                            ("while not (look(4) or x):\n    x += 1", [4]), ("x = (look(2) or 1) + look(5)", [2, 5]),
+                            ("x = x or look(0) or look(1)", [0, 1]), ("x = x or look(3) or look(1)", [3]),
+                            ("s = [1, 2]\nx = x and s.pop()\nrobot.write(len(s), 1)", [2])):
             with self.subTest(line):
                 self.assertEqual(self.written(look + line), shown)
         # What would run too often, too early or without a reason is refused.
-        for line in ("x = x or look(0) or look(1)", "x = look(5) + (look(2) or 1)", "while (look(2) or 1) > x:\n    x += 1",
-                     "robot.wait_until((look(2) or 1) > 0)", "x = 0 < (look(2) or 1) < 5", "x = x in (1, look(2))",
-                     "s = [1, 2]\nx = x and s.pop()"):
+        for line in ("x = look(5) + (look(2) or 1)", "while (look(2) or 1) > x:\n    x += 1",
+                     "robot.wait_until((look(2) or 1) > 0)", "x = 0 < (look(2) or 1) < 5", "x = x in (1, look(2))"):
             with self.subTest(line), self.assertRaisesRegex(ValueError, "Store the .*value"):
                 from_python(look + line)
 
