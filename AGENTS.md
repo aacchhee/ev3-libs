@@ -9,7 +9,7 @@ Run the normal and optimised test suites, including transport and simulator test
 ## Checks and small errors
 
 - Every push runs the offline tests of the library, about a minute. Keep the automatic checks that short.
-- After a larger change, run the full website tests of [Brick Studio](https://github.com/aacchhee/brickstudio/blob/main/AGENTS.md#checks-and-publishing) by hand with the new library, before its pin moves. A small fix needs only the short checks.
+- After a larger change, run the medium website tests of [Brick Studio](https://github.com/aacchhee/brickstudio/blob/main/AGENTS.md#checks-and-publishing) by hand with the new library, before its pin moves. A small fix needs only the short checks.
 - Minor errors do not hold back a version. Put them on the list of small points and repair them together in one sweep.
 - Fix a serious fault at once, one that makes a robot move unexpectedly, keeps it from stopping, loses a lesson or makes somebody get stuck.
 
