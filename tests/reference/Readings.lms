@@ -35,7 +35,9 @@ again:
     MOVE8_8 10 ticks
 poll:
     INPUT_DEVICE GET_TYPEMODE 0 2 device mode
-    JR_NEQ8 device 29 absent
+    JR_EQ8 device 29 accepted
+    JR_NEQ8 device 2 absent
+accepted:
     INPUT_READ 0 2 0 0 level
     JR_NEQ8 mode 0 retry
     INPUT_TEST 0 2 device

@@ -9,6 +9,7 @@ import ev3_dc as ev
 
 from outcomes import Result
 from rbf import Program
+from sensors import TEMPERATURE_STEPS
 
 from .operations import MAX_MARK
 
@@ -20,11 +21,12 @@ TOTAL_KIB = 6000
 RESERVE_KIB = 512
 # Signed DATA32 is also used for milliseconds and deadline arithmetic.
 MAX_MS = 2_000_000_000
+TEMPERATURE_COLUMN = "temperature_C"
 SENSOR_COLUMNS = {
     "reflection": ("light_pct",), "ambient": ("ambient_pct",), "color": ("color_id",),
     "rgb": ("red_raw", "green_raw", "blue_raw"), "touch": ("pressed",),
     "distance": ("range_mm",), "angle": ("gyro_deg",), "gyro_rate": ("gyro_dps",),
-    "proximity": ("ir_relative",),
+    "proximity": ("ir_relative",), "temperature": (TEMPERATURE_COLUMN,),
 }
 MOTOR_COLUMNS = {"degrees": ("deg",), "speed": ("speed_pct",), "both": ("deg", "speed_pct")}
 
@@ -32,6 +34,7 @@ MOTOR_COLUMNS = {"degrees": ("deg",), "speed": ("speed_pct",), "both": ("deg", "
 MAX_EVENTS = 1024
 MAX_VARIABLES = 8
 IDENTIFIER = re.compile(r"[a-zA-Z_][a-zA-Z_0-9]{0,39}")
+DECIMAL = re.compile(r"-?[0-9]{1,3}\.[0-9]{2}")  # a temperature, at most as wide as a 16-bit number
 NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 # Preserve DATAF bits in a DATA32 array. This quiet NaN can never be a lesson number.
 UNASSIGNED = 0x7fc00000
@@ -88,6 +91,7 @@ class Capture:
         if events:
             names.extend(("event", "event_seq"))
         widths = [4]
+        self.decimal = set()        # columns that hold a temperature in its raw steps
         for port, mode in self.channels:
             if len(port) != 1 or port not in "ABCD1234":
                 raise ValueError("captureChannels")
@@ -96,6 +100,8 @@ class Capture:
                 raise ValueError("captureChannels")
             for suffix in columns[mode]:
                 names.append(f"{port}_{suffix}" if port in "ABCD" else f"p{port}_{suffix}")
+                if suffix == TEMPERATURE_COLUMN:
+                    self.decimal.add(len(widths))
                 widths.append(4 if suffix == "deg" else 2)
         names.extend("v_" + name for name in self.variables)
         self.header = ",".join(names) + "\n"
@@ -254,8 +260,11 @@ def validate_csv(text, rows):
         else:
             if index or stamp == last:
                 raise ValueError("captureRetry")
-            for cell in cells[start:first]:
-                if not re.fullmatch("-?[0-9]{1,10}", cell) or not -2**31 <= int(cell) < 2**31:
+            for name, cell in zip(names[start:first], cells[start:first], strict=True):
+                if name.endswith("_" + TEMPERATURE_COLUMN):
+                    if not DECIMAL.fullmatch(cell) or not -55 <= float(cell) <= 128:
+                        raise ValueError("captureRetry")
+                elif not re.fullmatch("-?[0-9]{1,10}", cell) or not -2**31 <= int(cell) < 2**31:
                     raise ValueError("captureRetry")
         last = stamp
         for i, cell in enumerate(cells[first:]):
@@ -411,6 +420,8 @@ class Sampler:
 
     def finish(self, t):
         """Run after motor stop. One bounded row per write, then a completion record."""
+        from .native import real
+        degrees = t.take(4) if self.plan.decimal else None
         row, number, small, text = t.take(4), t.take(4), t.take(2), t.take(1, STATE_BYTES + 1)
         capacity = self.plan.row_bytes + 1
         line, joined = t.take(1, capacity), t.take(1, capacity)
@@ -424,6 +435,12 @@ class Sampler:
 
         def integer(value, suffix=","):
             t.emit(ev.opStrings, ev.NUMBER_FORMATTED, value, string("%d" + suffix), 16, text)
+            append(text)
+
+        def temperature(value, suffix):
+            t.emit(ev.opMove32_F, value, degrees)
+            t.emit(ev.opDivF, degrees, real(TEMPERATURE_STEPS), degrees)
+            t.emit(ev.opStrings, ev.VALUE_FORMATTED, degrees, string("%.2f" + suffix), 16, text)
             append(text)
 
         def states(handles, index, prefix):
@@ -467,7 +484,8 @@ class Sampler:
             t.emit(ev.opArray_Read, handle, row, small if width == 2 else number)
             if width == 2:
                 t.emit(ev.opMove16_32, small, number)
-            integer(number, "\n" if not self.states and i == len(self.columns) - 1 else ",")
+            write = temperature if i in self.plan.decimal else integer
+            write(number, "\n" if not self.states and i == len(self.columns) - 1 else ",")
             if not i and self.plan.events:
                 append(string("0,0,"))
         states(self.states, row, "sampleField")

@@ -1,0 +1,22 @@
+// Encoding fixture only. Never transfer or launch this file.
+VMTHREAD MAIN
+{
+    DATA8 device
+    DATA8 mode
+    DATA8 busy
+    DATA32 distance
+    INPUT_DEVICE GET_TYPEMODE 0 3 device mode
+    JR_EQ8 device 30 accepted
+    JR_NEQ8 device 5 again
+accepted:
+    INPUT_READEXT 0 3 0 0 18 1 distance
+    JR_NEQ8 mode 0 again
+    INPUT_TEST 0 3 busy
+    JR_TRUE busy again
+    JR_LT32 distance 0 again
+    JR_GT32 distance 2550 again
+    JR_NEQ8 device 5 millimeters
+    MUL32 distance 10 distance
+millimeters:
+again:
+}

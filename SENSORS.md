@@ -43,15 +43,15 @@ for a simulated gyro and two color sensors.
 
 | Inside a decorated lesson | Reading |
 |---|---|
-| `light = robot.reflection(3)` | EV3 color sensor on input 3, reflected light from 0 to 100 percent |
+| `light = robot.reflection(3)` | EV3 color or NXT light sensor on input 3, reflected light from 0 to 100 percent |
 | `hit = robot.pressed(1)` | EV3 or NXT touch sensor on input 1, 1 pressed or 0 released |
+| `mm = robot.distance_mm(4)` | EV3 or NXT ultrasonic sensor on input 4, distance in mm, 2550 without an echo |
 | `robot.log(light, hit)` | One timestamp and the two saved values, with those column names |
 
 Use the actual input numbers 1–4. Read a sensor once into a variable when
 both the calculation and the log should use the same reading. Calling
 the sensor a second time requests a fresh sample. Missing devices and
-readings that fail to settle stop the lesson. The NXT light sensor uses a
-different interface and cannot replace the EV3 color sensor in this example.
+readings that fail to settle stop the lesson.
 
 The built-in [readings lesson](lesson.py) samples only the color sensor.
 For a custom two-sensor lesson, put the following in `lesson.py` in place
@@ -73,6 +73,33 @@ ASCII names of up to 32 characters and the same columns in the same order
 throughout the lesson. The first column, `elapsed_ms`, is reserved.
 The compiler permits 100 rows across all repetitions and branches.
 The existing 100-action limit also applies to expanded fixed repeats.
+
+## NXT sensors
+
+The EV3 firmware knows the NXT sensors, so they plug straight into inputs 1
+to 4 with the usual cables. The same commands take either generation, and the
+EV3 finds out by itself which one is connected.
+
+| Sensor | Commands in Studio lessons | Differences from the EV3 sensor |
+|---|---|---|
+| Touch 53793 | `pressed` | None |
+| Light 55969 | `reflection`, `ambient`, `light_is`, `calibrate` | No colors. `color` and `rgb` stop the lesson. Its percentages differ, so measure the limits again after changing the sensor |
+| Ultrasonic 53792 | `distance`, `distance_is` | Whole centimeters. The EV3 asks for a new value about every 0.3 s. The reading without an echo is 255 cm for both |
+| Temperature 9749 (bb0802) | `temperature` | Only as NXT sensor. Degrees Celsius with decimals, in steps of 0.0625, from −55 to 128. A new value about every 0.3 s |
+
+`robot.temperature(port)` belongs to Studio lessons. The decorated lessons on
+this page count in whole numbers and do not have it. A [recording](CAPTURE.md)
+stores a temperature with two decimals in a column such as `p1_temperature_C`.
+The simulator starts at 20 °C.
+
+Several NXT ultrasonic sensors send their sound without waiting for each other.
+In the same room one can hear the echo of another. Compare single readings
+with a ruler before a lesson relies on two or three at once.
+
+**Status**. The scales come from LEGO's
+[type table](https://github.com/mindboards/ev3sources/blob/78ebaf5b6f8fe31cc17aa5dce0f8e4916a4fc072/lms2012/lms2012/Linux_AM1808/sys/settings/typedata.rcf)
+and its I2C driver, which also set the 0.3 s. Tested with simulated readings, not yet with
+real sensors. The [bench check](BENCH.md#nxt-sensors) lists what to try.
 
 ## 3. Proportional line following
 

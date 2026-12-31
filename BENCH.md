@@ -61,9 +61,24 @@ work under a different name.
 | `--light` | EV3 color on 3 | Keep readings at or above 35% | 440 Hz, then 262 Hz and “Light timeout on 3” |
 
 A fault should give the same message on the brick and in live output.
-The NXT light sensor 55969 uses a different interface and is outside the
-light lesson. Keep the two temperature probes and other unimplemented
-sensors to inspection only.
+
+### NXT sensors
+
+Not yet tried on a brick. Use sound and screen only, with no motors.
+
+1. Run `inspect_brick.py` with `--watch`. The light sensor 55969, ultrasonic
+   53792 and temperature probe bb0802 should show up under their names.
+2. Repeat both `--light` rows with the NXT light sensor on 3. Note its values
+   on the bright and the dark surface next to those of the EV3 color sensor.
+3. In Studio, write `robot.distance(4, 'cm')` to the screen in a loop. Compare
+   10, 30, 100 and 200 cm with a ruler, for the NXT and the EV3 sensor. Point
+   it at nothing and look for 255. Then switch on a second one nearby.
+4. Do the same with `robot.temperature(1)`. Put all three probes together on
+   1, 2 and 3. They should agree within about a degree, and swapping ports
+   should not change that. Try room temperature, a warm hand and ice water.
+5. Record all three for ten minutes and check the times and decimals in the CSV.
+6. Start a lesson within a second of plugging in a probe. The EV3 needs a
+   moment to identify it, so “Check sensor” is expected.
 
 Restore the default two-note lesson after testing if `lesson()` is still
 the original chime. Check the preview before uploading any edited copy.

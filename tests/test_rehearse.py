@@ -17,7 +17,7 @@ from vm_trace import trace
 DIGESTS = {
     "buttons": "d3482adfe223b0c9e412351747a48416578961cbb0641cc3bbd79cb3f67523de",
     "touch": "2ff373593d088a8f86da44dc0a7777b1e4d557b4c5cb124989bcb91826e27221",
-    "light": "8408277e4f40af0154bccfe4fb931296ac5633cf7c6a94e073aa4cf6ad831965",
+    "light": "6248dbc0c2125aa8ff5051fae843db471f105ba7dbf04ef7e1d3cc43cdaa7ac1",
 }
 
 
