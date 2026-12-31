@@ -104,7 +104,7 @@ from 26 and 28 December 2026.
 
 ### 31 December 2026
 
-All programs were sent from the website. No motors ran.
+All programs were sent from the website. Motors ran only in the beacon tests.
 
 | Tried | Result |
 |---|---|
@@ -120,11 +120,31 @@ All programs were sent from the website. No motors ran.
 The times are averages of 100 rounds, read from a photo of the screen. More
 about them is in [the design](DESIGN.md#tables-dictionaries-and-arrays).
 
+Beacons, with the infrared sensor of SuGO on input 1, its wheels on B and C,
+and two remotes with the beacon on, channels 1 and 2:
+
+| Tried | Result |
+|---|---|
+| Both channels at the same time | Direction and distance of each beacon can be told apart |
+| Moving away | Distance grows to 100 at about 200 cm. Farther away it stays at direction 0 and distance 100 |
+| Behind a concrete wall | Distance −1 |
+| Turning on the spot past one beacon, stops of 40 motor degrees | Average direction −25, −22.6, −9, −2, 6.3, 22, 25. Steady, but not in degrees |
+| Left and right | Minus is left and plus is right, as documented |
+| Beacon behind the robot | Distance 100, and the direction jumps between −25 and 25 |
+| Swinging slowly past one beacon, six times | Straight ahead found again to about 1 motor degree, when both ways are averaged |
+| Angle between two beacons about 80° apart, from full turns | 276°, 277° and 283° the long way round, against 280° and 281° from a drawing of the directions on the screen. The second turn missed a beacon once and was corrected by hand |
+
+So use a direction only when the distance is from 0 to 99. A program that
+measures an angle should also check that the direction passes 0 steadily,
+because it jumps past 0 behind the robot. The angles were read from photos too.
+
 Still untested:
 
 - The EV3 color and ultrasonic sensors next to the NXT ones, to compare the
   numbers
 - Three ultrasonic sensors in a closed box
+- Three or four beacons at once, and a position worked out from them
+- The buttons of the infrared remote with `remote_is`
 - Temperature against a thermometer
 - The exact times in a recording, a long recording, and most other
   [recording modes](CAPTURE.md#bench-checks)

@@ -367,7 +367,10 @@ button. Tested with simulated readings, not yet with a real remote.
 `beacon_heading(port, channel)` runs from -25 on the left to 25 on the right,
 `beacon_distance(port, channel)` from 0 to 100. Without a beacon on that channel
 they are 0 and -1. One reading brings all four channels, so up to four remotes
-can be told apart. The simulator starts without any beacon.
+can be told apart. The simulator starts without any beacon. On a real EV3 two
+beacons worked at once up to about 2 m. Farther away, and with the beacon behind
+the sensor, the distance is 100 and the direction means nothing. See the
+[log](BENCH.md#log-of-tests-on-a-real-ev3).
 
 ## Values calculated by the brick
 
