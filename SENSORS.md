@@ -100,8 +100,8 @@ on a real EV3. Three in a closed box are not tried yet.
 [type table](https://github.com/mindboards/ev3sources/blob/78ebaf5b6f8fe31cc17aa5dce0f8e4916a4fc072/lms2012/lms2012/Linux_AM1808/sys/settings/typedata.rcf)
 and its I2C driver, which also set the 0.3 s. On 31 December 2026 light, distance
 and temperature were read on a real EV3. A distance is good up to about 200 cm
-and needs a large flat wall. The [bench check](BENCH.md#nxt-sensors) has the
-readings and what is still open.
+and needs a large flat wall. The [log](BENCH.md#log-of-tests-on-a-real-ev3)
+has the readings and what is still open.
 
 ## 3. Proportional line following
 

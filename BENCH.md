@@ -64,22 +64,8 @@ A fault should give the same message on the brick and in live output.
 
 ### NXT sensors
 
-First readings on a real EV3, with lessons from Studio, on 31 December 2026:
-
-| Sensor | Reading |
-|---|---|
-| Reflected light, input 3 | 20 on black, 50 on white |
-| Distance | Reasonable up to about 200 cm, then 255. Also 255 with nothing in front. Jumps between values without a proper wall |
-| Two ultrasonic sensors, inputs 1 and 4 | Steady and correct side by side at one wall 50 cm away, at 90° and back to back |
-| Three temperature probes, inputs 1 to 3 | The same temperature on all three, rising when held in a hand |
-| The same three, recorded | CSV downloaded, the column of the probe held in a hand rises |
-
-The notes do not say whether the light and ultrasonic sensors were NXT or EV3
-ones. Still open are three ultrasonic sensors in a closed box, a comparison
-with a thermometer, a long recording with a look at its times (step 5) and
-step 6.
-
-The full list, with sound and screen only and no motors:
+The first readings are in the [log](#log-of-tests-on-a-real-ev3). The full
+list, with sound and screen only and no motors:
 
 1. Run `inspect_brick.py` with `--watch`. The light sensor 55969, ultrasonic
    53792 and temperature probe bb0802 should show up under their names.
@@ -110,3 +96,36 @@ Keep simulated outcomes separate from physical observations.
 | Commit / lesson digest | Firmware | Sensor and port | Live result | Menu result | Notes |
 | --- | --- | --- | --- | --- | --- |
 | | | | | | |
+
+## Log of tests on a real EV3
+
+Studio keeps the [earlier tests](https://github.com/aacchhee/brickstudio/blob/main/STUDIO.md#tested-on-a-real-ev3)
+from 26 and 28 December 2026.
+
+### 31 December 2026
+
+All programs were sent from the website. No motors ran.
+
+| Tried | Result |
+|---|---|
+| Reflected light, input 3 | 20 on black, 50 on white |
+| Distance to a wall | Reasonable up to about 200 cm, then 255. Jumps between values without a proper wall |
+| Distance with nothing in front | 255 |
+| Two ultrasonic sensors at once, inputs 1 and 4 | Steady and correct side by side at one wall 50 cm away, at 90° and back to back |
+| Three NXT temperature sensors, inputs 1 to 3 | The same temperature on all three, rising when held in a hand |
+| Recording the three temperatures | CSV downloaded, the column of the sensor held in a hand rises |
+| Speed of arrays and dictionaries | 4 × 4 product 7 ms, `solve` with three unknowns 4.8 ms, a change in a dictionary with 50 keys 2.5 ms. `solve` gave 1 and `atan2` 135°, both correct |
+| Sets, `deque`, dictionary of lists, a pair as a key, `int("12")`, `gcd`, `pow` with three numbers, `sorted` with `key=` | 2, ABCD, 5, 19, −1 and 135, all correct |
+
+The times are averages of 100 rounds, read from a photo of the screen. More
+about them is in [the design](DESIGN.md#tables-dictionaries-and-arrays).
+
+Still untested:
+
+- Whether the light and ultrasonic readings came from NXT or EV3 sensors was
+  not written down. The other kind may still need a try
+- Three ultrasonic sensors in a closed box
+- Temperature against a thermometer
+- The exact times in a recording, a long recording, and most other
+  [recording modes](CAPTURE.md#bench-checks)
+- The other new parts of Python, which have only run in the test machine
