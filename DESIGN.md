@@ -313,8 +313,19 @@ step finishes before another stack can use that list, but `d[key] = value` is mo
 than one step.
 
 `python -m tests.test_tables` compares random lessons with Python and numpy, and
-`python -m tests.test_sets` those with sets, text and `None`, both in the simulator and in the compiled file. The compiled file runs in a test machine
-with 32-bit numbers. Nothing of this has been tried or timed on a real EV3 yet.
+`python -m tests.test_sets` those with sets, text and `None`, both in the simulator and in the compiled file.
+The compiled file runs in a test machine with 32-bit numbers.
+
+One lesson has run on a real EV3, on 31 December 2026. Each time is the average of 100 rounds
+of a loop. The first answer of `solve` and `math.atan2(1, -1)` were right on the screen.
+
+| Step | Time |
+| --- | --- |
+| `C = A @ B`, 4 × 4 | 7 ms |
+| `x = np.linalg.solve(M, b)`, 3 × 3 | 4.8 ms |
+| `d[key] += 1`, the last of 50 keys | 2.5 ms |
+
+Sets, pairs, `deque`, sorting with `key=` and numbers from text have not run on a real EV3 yet.
 
 ## Moves with their own stop condition
 
