@@ -533,6 +533,8 @@ class Tables:
                 refuse(x, "Copy the row with list()", "RowCopy", name=x.id)
         elif self.borrowed(x):
             self.rows_together(x, {table, self.key(x.func.value.value)})
+        for source in self.lent(x):
+            self.rows_together(x, {table, self.key(source)})
 
     def placed(self, n, row):
         """Where a statement makes a list with this name the row of a table."""
@@ -563,6 +565,20 @@ class Tables:
                     refuse(value, "Use copy()", "ArrayCopy", name=ast.unparse(source))
                 refuse(value, "Copy the row with list()", "RowCopy", name=ast.unparse(source))
 
+    def lent(self, value, number=None):
+        """The names of tables that a function gives a row of: def f(m): return m[0]"""
+        found = []
+        if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in self.functions:
+            fn = self.functions[value.func.id]
+            inputs = dict(zip((a.arg for a in fn.args.args), value.args), **{k.arg: k.value for k in value.keywords})
+            for x in (r.value for r in returns(fn)):
+                x = x.elts[number] if number is not None and isinstance(x, ast.Tuple) else x
+                if self.borrowed(x):
+                    name = x.func.value.value
+                    source = inputs.get(name.id, None if self.own_name(fn, name.id) else name)
+                    found += [source] if isinstance(source, ast.Name) else []
+        return found
+
     def given_back(self, value, targets):
         """t = f(m), where f gives back m itself: refuse it if the copy could be told from m."""
         if not (isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in self.functions):
@@ -570,6 +586,10 @@ class Tables:
         fn = self.functions[value.func.id]
         inputs = dict(zip((a.arg for a in fn.args.args), value.args), **{k.arg: k.value for k in value.keywords})
         for target, number in targets:
+            for source in self.lent(value, number) if isinstance(target, ast.Name) else ():
+                if any(self.touches(b, self.key(target)) or self.touches(b, self.key(source), cells=True)
+                       for b in self.body):
+                    refuse(value, "Make a copy in the function", "GivenBack", name=fn.name, list=source.id)
             for x in (r.value for r in returns(fn) if r.value is not None):
                 x = x.elts[number] if number is not None and isinstance(x, ast.Tuple) else x
                 if not isinstance(x, ast.Name) or self.shape(x) in (None, "list") or not isinstance(target, ast.Name):
@@ -720,6 +740,8 @@ class Tables:
                 return [self.put(name, key, self.simple(n.value, within))]
 
             return out + self.comprehension(name, n, place, one)
+        if self.dict_name(n, place):
+            return self.copy_steps(name, self.dict_name(n, place), "dict")
         if attribute(n, "copy") and self.dict_name(n.func.value, place):
             return self.copy_steps(name, self.dict_name(n.func.value, place), "dict")
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):

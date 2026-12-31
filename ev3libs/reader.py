@@ -999,7 +999,11 @@ class Reader(Tables):
     def filled(self, name, n, place, clear):
         """Steps that give a list its items."""
         if getattr(n, "row", False):
-            return self.row_steps(name, n, place)
+            if clear:
+                return self.row_steps(name, n, place)
+            row = self.fresh("list")
+            self.lists.add(row)
+            return [*self.row_steps(row, n, place), *self.copied(name, row)]
         if self.shape(n) == "vector" and not self.list_name(n, place):
             return self.fill_array(name, n, place)
         used = {self.list_name(x, place) for x in ast.walk(n) if isinstance(x, ast.Name)}
@@ -1035,6 +1039,10 @@ class Reader(Tables):
         call = n.func.id if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) else None
         if call == "list" and not n.args:
             return out
+        if call == "sorted" and not clear:      # leave the items that are there already where they are
+            ordered = self.fresh("list")
+            self.lists.add(ordered)
+            return [*self.fill(ordered, n, place), *self.copied(name, ordered)]
         if call in ("list", "sorted") and len(n.args) == 1:
             source = n.args[0]
             if isinstance(source, ast.Call) and isinstance(source.func, ast.Name) and source.func.id == "range":
@@ -1042,10 +1050,14 @@ class Reader(Tables):
                 loop = ast.For(ast.Name(item, ast.Store()), source, [], [])
                 ast.fix_missing_locations(ast.copy_location(loop, n))
                 out += self.each(loop, place, [node("append", node("variable", item), name)])
+            elif clear and getattr(source, "row", False):
+                out = self.fill(name, source, place)
             else:
                 out += self.fill(name, source, place, False)
             return out + ([node("sort", name, self.descending(n))] if call == "sorted" else [])
         if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "copy":
+            if clear and getattr(n.func.value, "row", False):
+                return self.fill(name, n.func.value, place)
             return out + self.fill(name, n.func.value, place, False)
         if isinstance(n, ast.Subscript) and isinstance(n.slice, ast.Slice):
             source = self.named(n.value, place)
@@ -1588,6 +1600,10 @@ class Reader(Tables):
         target = n.target
         shape = self.shape(target)
         self.no_mix(target, shape)
+        inner = target.value if isinstance(target, ast.Subscript) else target
+        inner = inner.value if isinstance(inner, ast.Subscript) else inner
+        if self.shape(inner) in TABLES and self.touches(n.value, self.key(inner)):
+            self.store_first()      # m[0][1] += m.pop()[0]
         if shape in ARRAYS:
             old = ast.copy_location(ast.Name(target.id, ast.Load()), n)
             value = ast.copy_location(ast.BinOp(old, n.op, n.value), n)
