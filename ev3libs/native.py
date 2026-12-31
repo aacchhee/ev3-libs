@@ -22,8 +22,9 @@ from panel import COLORS as LIGHTS
 from rbf import IMAGE, THREAD, VERSION, Program
 from sensors import PortRequirements, BEACON, GROUPS, SOURCES, TOUCH
 
+from .arrays import Arrays, real
 from .reader import LIST_LIMIT
-from .operations import HELD, MAX_MARK, OPERATIONS, wheel_setting
+from .operations import HELD, MAX_MARK, OPERATIONS, STORED, TABLE_STEPS, wheel_setting
 from .language import event_initializers, parameters, validate
 from .loops import CALCULATES, pace
 from .machine import BINARY, BUTTONS, COLORS, MATH, PRINT_LINES, PRINT_WIDTH, SOUNDS, TESTS, power
@@ -42,6 +43,7 @@ INFRARED_MS = 1100
 INFRARED_POLL_MS = 20
 ROUND_MS = 20                       # a fast "repeat until" round, as in the simulator
 MAX_STATEMENTS = 4000
+MAX_LISTS = 200                     # the firmware has 250 places for lists and files
 STEP = 4                            # DATA16 global after the four protocol bytes
 # Bold is the firmware's "small" font. Its "tiny" font is the small one here.
 FONTS = {"normal": (0, 8, 9), "small": (3, 5, 7), "large": (2, 16, 16), "bold": (1, 8, 8)}
@@ -92,11 +94,6 @@ def slot(space, offset):
     return bytes([0x83 | head]) + struct.pack("<I", offset)
 
 
-def real(x):
-    """A DATAF operand from a number or an encoded one."""
-    return x if isinstance(x, bytes) else b"\x83" + struct.pack("<f", x)
-
-
 def quoted(text):
     return b"\x80" + text.encode("ascii") + b"\0"
 
@@ -137,14 +134,16 @@ class Kinds:
     def __init__(self, program):
         self.functions = {s["args"][0]: s for s in program if s["op"] == "define"}
         self.variables, self.lists = {}, {}
+        self.tables = {name for b in every(program, values=True) for name, default in zip(
+            b["args"], OPERATIONS[b["op"]]["args"].values()) if default == "@table"}
         self.path = ()
         while True:
-            before = dict(self.variables), dict(self.lists)
+            before = dict(self.variables), dict(self.lists), set(self.tables)
             self.visits = 0
             for stack in program:
                 if stack["op"] != "define":
                     self.walk([stack], {}, ())      # an event has inputs, too
-            if before == (self.variables, self.lists):
+            if before == (self.variables, self.lists, self.tables):
                 break
 
     def merge(self, table, name, kind):
@@ -164,11 +163,11 @@ class Kinds:
         op, args = v["op"], v["args"]
         if op == "variable":
             return env[args[0]] if args[0] in env else self.variables.get(args[0])
-        if op == "item":
-            return self.lists.get(args[1])
+        if op in ("item", "cell"):
+            return self.lists.get(args[-1])
         if op == "args":
             raise Unsupported("Use several inputs only when calling a My Block")
-        if op in ("join", "items", "decimals", "copies"):
+        if op in ("join", "items", "decimals", "copies", "pairs"):
             return "t"
         if op == "plus":
             kinds = [self.of(x, env) for x in args]
@@ -243,6 +242,18 @@ class Kinds:
                     self.merge(self.lists, a[-1], self.of(a[0], env))
                 elif op == "replace":
                     self.merge(self.lists, a[1], self.of(a[2], env))
+                elif op == "put":
+                    self.merge(self.lists, a[2], self.of(a[3], env))
+                elif op in ("row", "set_row", "add_row", "copy_array"):
+                    first, second = [v for v in a if isinstance(v, str)]
+                    self.merge(self.lists, first, self.lists.get(second))
+                    self.merge(self.lists, second, self.lists.get(first))
+                elif op in ("combine", "spread", "matmul", "transpose", "full", "identity", "solve"):
+                    self.merge(self.lists, a[-1], "n")
+                if op in ("combine", "spread", "copy_array", "matmul", "solve"):
+                    names = {"spread": a[1:2], "matmul": a[:2], "solve": a[1:2], "combine": a[1:2]}.get(op, a[:1])
+                    if self.tables.issuperset(names):
+                        self.tables.add(a[-1])
                 elif op == "call":
                     self.call(b, env, path)
                 for field in ("body", "otherwise"):
@@ -263,7 +274,7 @@ class Facts:
     drawn: bool = False
 
 
-class Compiler:
+class Compiler(Arrays):
     def __init__(self, program, kinds, facts=None, capture=None):
         self.program, self.kinds = program, kinds
         self.required = PortRequirements()
@@ -296,9 +307,11 @@ class Compiler:
         self.levels = [(self.share(4), self.share(4)) for _ in range(4)]
         self.variables = {n: Value(k or "n", self.share(*((TEXT_BYTES, 4) if k == "t" else (4,))))
                           for n, k in kinds.variables.items()}
-        names = {b["args"][list(OPERATIONS[b["op"]]["args"]).index("name")]
-                 for b in every(program, values=True)
-                 if OPERATIONS[b["op"]]["args"].get("name") == "@scores" and b["op"] not in ("variable", "set", "change")}
+        names = {name for b in every(program, values=True) for name, default in zip(
+            b["args"], OPERATIONS[b["op"]]["args"].values()) if default in STORED}
+        if len(names) > MAX_LISTS:
+            raise Unsupported("This lesson is too large for the EV3")
+        self.widths = {n: self.share(4) for n in sorted(names & kinds.tables)}
         self.lists = {n: (kinds.lists.get(n) or "n", self.share(2), self.share(4)) for n in sorted(names)}
         # Without these blocks a setting has one value, so the code can be direct.
         # A single stack can set its wheels before any action. In that case
@@ -453,6 +466,14 @@ class Compiler:
 
         if op == "power":
             return self.power(count(a[0]), count(a[1]))
+        if op == "atan2":
+            return self.direction(count(a[0]), count(a[1]))
+        if op == "cell":
+            return self.cell(a, env)
+        if op == "columns":
+            return self.columns(a, env)
+        if op == "dot":
+            return self.dot(*a)
         if op in ("least", "most"):
             x, y = count(a[0]), count(a[1])
             out, done = self.number_slot(x), self.label()
@@ -599,8 +620,8 @@ class Compiler:
             raise Unsupported("Use a number here, not text")
         out, i = self.number_slot(0), t.take(4)
         again, done, skip = self.label(), self.label(), self.label()
-        size = self.lists[name][2]
         with self.guarded(name):
+            size = self.count_of(name)
             t.emit(ev.opMove32_32, 0, i)
             if op != "total":
                 self.jump(ev.opJr_Eq32, self.fault(Result.ITEM), size, 0)
@@ -867,7 +888,9 @@ class Compiler:
             return out
         if op == "items":
             return self.listed(a[0])
-        return self.item(a, env)
+        if op == "pairs":
+            return self.listed(*a)
+        return self.cell(a, env) if op == "cell" else self.item(a, env)
 
     def spelled(self, x, kind="n"):
         """Write a number as the simulator does: whole numbers without a point."""
@@ -1476,11 +1499,11 @@ class Compiler:
             self.jump(ev.opJr_Lteq16, again, i, size)
 
     @contextmanager
-    def guarded(self, name):
+    def guarded(self, *names):
         """Changing a list takes several instructions, so stacks take turns."""
-        users = self.facts.lists.setdefault(name, set())
-        users.add(id(self.t))
-        with self.alone(self.known is None or len(self.known.lists.get(name, ())) > 1):
+        for name in names:
+            self.facts.lists.setdefault(name, set()).add(id(self.t))
+        with self.alone(self.known is None or any(len(self.known.lists.get(name, ())) > 1 for name in names)):
             yield
 
     def element(self, name, v, env):
@@ -1535,10 +1558,10 @@ class Compiler:
                 self.store(name, position, value)
                 t.emit(ev.opAdd32, size, 1, size)
 
-    def listed(self, name):
-        """Spell a list like Python does, cut to the longest text."""
+    def listed(self, name, values=None):
+        """Spell a list like Python does, cut to the longest text. With values it is a dictionary."""
         t = self.t
-        kind, _, size = self.lists[name]
+        size, width = self.lists[name][2], self.widths.get(name)
         out, both = t.take(4, WORDS), t.take(4, WORDS * 2)
         end = slot(0, t.top - WORDS * 8 + TEXT_LIMIT)
         i, length, again, done = t.take(4), t.take(2), self.label(), self.label()
@@ -1549,28 +1572,48 @@ class Compiler:
             t.emit(ev.opMove8_8, 0, end)
             t.emit(ev.opStrings, ev.DUPLICATE, both, out)
 
-        t.emit(ev.opStrings, ev.DUPLICATE, quoted("["), out)
+        def item(name):
+            value, kind = self.load(name, i), self.lists[name][0]
+            if kind == "t":
+                add(quoted("'"))
+                add(value)
+                add(quoted("'"))
+            else:
+                add(self.spelled(value, kind))
+
+        t.emit(ev.opStrings, ev.DUPLICATE, quoted("[" if values is None else "{"), out)
         t.emit(ev.opMove32_32, 0, i)
-        with self.guarded(name):
+        column = self.place_of() if width else None
+        with self.guarded(name, *([values] if values else [])):
+            count = self.count_of(name) if width else size
             t.label(again)
-            self.jump(ev.opJr_Gteq32, done, i, size)
+            self.jump(ev.opJr_Gteq32, done, i, count)
             with self.scratch():
                 first = self.label()
                 self.jump(ev.opJr_Eq32, first, i, 0)
                 add(quoted(", "))
                 t.label(first)
-                value = self.load(name, i)
-                if kind == "t":
-                    add(quoted("'"))
-                    add(value)
-                    add(quoted("'"))
-                else:
-                    add(self.spelled(value, kind))
+                if width:
+                    inside = self.label()
+                    self.jump(ev.opJr_Neq32, inside, column, 0)
+                    add(quoted("["))
+                    t.label(inside)
+                item(name)
+                if values:
+                    add(quoted(": "))
+                    item(values)
+                if width:
+                    inside = self.label()
+                    t.emit(ev.opAdd32, column, 1, column)
+                    self.jump(ev.opJr_Lt32, inside, column, width)
+                    add(quoted("]"))
+                    t.emit(ev.opMove32_32, 0, column)
+                    t.label(inside)
             t.emit(ev.opAdd32, i, 1, i)
             t.emit(ev.opStrings, ev.GET_SIZE, out, length)
             self.jump(ev.opJr_Lt16, again, length, TEXT_LIMIT)
             t.label(done)
-        add(quoted("]"))
+        add(quoted("]" if values is None else "}"))
         return out
 
     # Screen and sound
@@ -1787,6 +1830,8 @@ class Compiler:
             self.call(b, env, end)
         elif op == "sort":
             self.sort(*a)
+        elif op in TABLE_STEPS:
+            self.change_table(op, a, env)
         elif op == "print":
             self.print(a[0], env)
         elif op in ("break", "continue"):

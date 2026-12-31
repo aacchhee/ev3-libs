@@ -45,6 +45,23 @@ print(lesson.simulate())
 lesson.save("Lesson.rbf")
 ```
 
+Lessons can use tables such as `[[1, 2], [3, 4]]`, dictionaries,
+`math.atan2` and a small part of numpy.
+
+```python
+lesson = Lesson.from_python("""
+import numpy as np
+
+A = np.array([[2.0, 1.0], [1.0, 3.0]])
+b = np.array([3.0, 5.0])
+x = np.linalg.solve(A, b)
+robot.write(round(x[0], 2), 1)
+""")
+```
+
+The EV3 has no numpy of its own. The compiler writes the steps for it, see
+[what works](DESIGN.md#tables-dictionaries-and-arrays).
+
 `Lesson.from_python` parses the supported Python subset without executing
 the source. Use `from robot import Robot, brick_lesson` for the lower-level
 robot API and checked methods. See [the compiler design](DESIGN.md),

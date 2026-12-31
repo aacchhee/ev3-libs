@@ -1,6 +1,7 @@
-"""Run the recorder subset of a compiled RBF against a virtual clock and files."""
+"""Run a compiled RBF without hardware, against a virtual clock and files."""
 
 import math
+import random
 import struct
 
 import ev3_dc as ev
@@ -8,19 +9,29 @@ import ev3_dc as ev
 from rbf import IMAGE, THREAD
 from tests.test_until import MOVES, JUMPS as BRANCHES, SUMS
 
-JUMPS = BRANCHES | {ev.opJr_Lteq16: ("h", int.__le__)}
+JUMPS = BRANCHES | {getattr(ev, f"opJr_{name}16"): ("h", f) for name, f in (
+    ("Eq", int.__eq__), ("Neq", int.__ne__), ("Lt", int.__lt__), ("Gt", int.__gt__), ("Lteq", int.__le__),
+    ("Gteq", int.__ge__))}
 
-COPIES = MOVES | {ev.opMove16_8: "hb", ev.opMove16_32: "hi", ev.opMove32_16: "ih"}
+MATH = {ev.FLOOR[0]: math.floor, ev.CEIL[0]: math.ceil, ev.ROUND[0]: round, ev.ABS[0]: abs, ev.SQRT[0]: math.sqrt,
+        ev.ATAN[0]: lambda x: math.degrees(math.atan(x)), ev.SIN[0]: lambda x: math.sin(math.radians(x)),
+        ev.COS[0]: lambda x: math.cos(math.radians(x)),
+        ev.LN[0]: math.log, ev.EXP[0]: math.exp, ev.POW[0]: math.pow, ev.MOD[0]: math.fmod}
+DRAWN = {ev.CLEAN[0]: 0, ev.SELECT_FONT[0]: 1, ev.FILLRECT[0]: 5, ev.LINE[0]: 5, ev.PIXEL[0]: 3, ev.CIRCLE[0]: 4,
+         ev.FILLCIRCLE[0]: 4, ev.SCROLL[0]: 1, ev.UPDATE[0]: 0}
+COPIES = MOVES | {ev.opMove8_32: "bi", ev.opMove32_8: "ib", ev.opMove8_F: "bf", ev.opMove16_F: "hf",
+                  ev.opMove16_8: "hb", ev.opMove16_32: "hi", ev.opMove32_16: "ih"}
 
 
-def execute(image, *, motor=True):
+def execute(image, *, motor=True, shown=None):
+    """Return the files, the result code and the motor readings. Texts on the screen go to the list shown."""
     _, _, _, count, shared = IMAGE.unpack_from(image)
     headers = [THREAD.unpack_from(image, IMAGE.size + i * THREAD.size) for i in range(count)]
     memory = bytearray(shared)
     locals_ = [bytearray(h[3]) for h in headers]
     tasks = {0: (headers[0][0], 0)}
     now, files, arrays, scans = 0, {}, {}, []
-    pc, local = 0, None
+    pc, local, chance = 0, None, random.Random(1)
 
     def place():
         nonlocal pc
@@ -49,7 +60,12 @@ def execute(image, *, motor=True):
         return struct.unpack("<f", raw)[0] if kind == "f" else int.from_bytes(raw, "little", signed=True)
 
     def write(kind, value):
-        struct.pack_into("<" + kind, *place(), value if kind == "f" else int(value))
+        data, start = place()
+        if kind == "f":
+            struct.pack_into("<f", data, start, value)
+        else:               # a DATA8 keeps the lowest byte
+            size = struct.calcsize(kind)
+            data[start:start+size] = (int(value) % 256 ** size).to_bytes(size, "little")
 
     def string():
         nonlocal pc
@@ -91,6 +107,17 @@ def execute(image, *, motor=True):
                 elif op in COPIES:
                     src, dest = COPIES[op]
                     write(dest, read(src))
+                elif op in (ev.opAdd16, ev.opDiv16):
+                    a, b = read("h"), read("h")
+                    write("h", a + b if op == ev.opAdd16 else a // b)
+                elif op == ev.opRead32:
+                    data, start = place()
+                    write("i", struct.unpack_from("<i", data, start + 4 * read("h"))[0])
+                elif op == ev.opRandom:
+                    write("h", chance.randint(read("h"), read("h")))
+                elif op == ev.opUI_Button:
+                    read("b"), read("b")
+                    write("b", 0)
                 elif op in SUMS:
                     kind, f = SUMS[op]
                     write(kind, f(read(kind), read(kind)))
@@ -119,7 +146,14 @@ def execute(image, *, motor=True):
                     read("b")
                     write("b", string() in files)
                 elif op == ev.opArray:
-                    kind = {ev.CREATE32[0]: "i", ev.CREATE16[0]: "h"}[read("b")]
+                    action = read("b")
+                    if action == ev.READ_CONTENT[0]:
+                        _, data, start, size = read("h"), arrays[read("h")][1], read(), read()
+                        body, at = place()
+                        for i in range(0, size, 4):
+                            struct.pack_into("<i", body, at + i, data[(start + i) // 4] or 0)
+                        continue
+                    kind = {ev.CREATE32[0]: "i", ev.CREATE16[0]: "h", ev.CREATEF[0]: "f"}[action]
                     handle = len(arrays) + 1
                     arrays[handle] = kind, [None] * read()
                     write("h", handle)
@@ -129,6 +163,7 @@ def execute(image, *, motor=True):
                     if op == ev.opArray_Read:
                         write(kind, data[index])
                     else:
+                        data += [None] * (index + 1 - len(data))
                         data[index] = read(kind)
                 elif op == ev.opInput_Device:
                     read("b"), read("b"), read("b")
@@ -156,7 +191,9 @@ def execute(image, *, motor=True):
                             raise AssertionError(action)
                 elif op == ev.opStrings:
                     action = read("b")
-                    if action == ev.ADD[0]:
+                    if action == ev.COMPARE[0]:
+                        write("b", string() == string())
+                    elif action == ev.ADD[0]:
                         put(string() + string())
                     elif action == ev.DUPLICATE[0]:
                         put(string())
@@ -171,11 +208,18 @@ def execute(image, *, motor=True):
                     if read("b") == ev.TONE[0]:
                         read("b"), read("h"), read("h")
                 elif op == ev.opUI_Draw:
-                    if read("b") == ev.TEXT[0]:
-                        read("b"), read("h"), read("h"), string()
+                    action = read("b")
+                    if action != ev.TEXT[0]:
+                        for _ in range(DRAWN[action]):
+                            read()
+                    else:
+                        read("b"), read("h"), read("h")
+                        said = string()
+                        if shown is not None:
+                            shown.append(said.decode("latin-1"))
                 elif op == ev.opMath:
                     action = read("b")
-                    write("f", {ev.FLOOR[0]: math.floor, ev.ROUND[0]: round}[action](read("f")))
+                    write("f", MATH[action](read("f"), *([read("f")] if action in (ev.POW[0], ev.MOD[0]) else ())))
                 else:
                     raise AssertionError(f"unknown opcode {op.hex()} at {pc-1}")
             if task in tasks:

@@ -5,7 +5,7 @@ import operator
 import random
 
 from .reader import LIST_LIMIT
-from .operations import HELD, MAX_MARK, NUMBERS, OPERATIONS, wheel_setting
+from .operations import HELD, MAX_MARK, NUMBERS, OPERATIONS, TABLE_STEPS, wheel_setting
 from .language import event_initializers, every, parameters, validate
 from .loops import CALCULATES, pace
 from .wording import TEXT_LIMIT, ascii_text, number_text
@@ -55,8 +55,68 @@ def text(value):
 
 
 def spelled(items):
-    """A list as text, written like in Python."""
-    return ("[" + ", ".join(f"'{text(x)}'" if isinstance(x, str) else text(x) for x in items) + "]")[:TEXT_LIMIT]
+    """A list or a table as text, written like in Python."""
+    return ("[" + ", ".join(map(piece, items)) + "]")[:TEXT_LIMIT]
+
+
+def piece(x):
+    return spelled(x) if isinstance(x, list) else f"'{text(x)}'" if isinstance(x, str) else text(x)
+
+
+def flat(items):
+    """The items of a vector, or of all rows of a matrix."""
+    return [x for row in items for x in (row if isinstance(row, list) else [row])]
+
+
+def like(items, shape):
+    """Put the items in rows as in another vector or matrix."""
+    if not shape or not isinstance(shape[0], list):
+        return items
+    width = len(shape[0])
+    return [items[i:i + width] for i in range(0, len(items), width)]
+
+
+def outline(items):
+    """The rows and columns of a matrix, or the length of a vector."""
+    return (len(items), len(items[0])) if items and isinstance(items[0], list) else (len(items),)
+
+
+def fitting(a, b):
+    if a != b:
+        raise ValueError("The sizes of the arrays do not fit")
+
+
+def matmul(a, b):
+    upright, across = len(outline(b)) == 1, len(outline(a)) == 1
+    rows, right = [a] if across else a, [[x] for x in b] if upright else b
+    fitting(len(rows[0]) if rows else 0, len(right))
+    out = [[number(sum(map(operator.mul, row, column))) for column in zip(*right)] for row in rows]
+    return flat(out) if upright or across else out
+
+
+def solve(a, b):
+    """The same steps as on the brick, see arrays.py."""
+    size = outline(a)
+    fitting(size[0], size[-1])
+    fitting(size[0], len(b))
+    vector = len(outline(b)) == 1
+    work, out = [row[:] for row in a], [[x] if vector else x[:] for x in b]
+    for c in range(len(work)):
+        r = max(range(c, len(work)), key=lambda r: abs(work[r][c]))
+        if work[r][c] == 0:
+            raise ValueError("This matrix has no inverse")
+        for m in (work, out):
+            m[c], m[r] = m[r], m[c]
+        for r, row in enumerate(work):
+            factor = row[c] / work[c][c]
+            if r != c and factor:
+                for m in (work, out):
+                    m[r] = [x - factor * y for x, y in zip(m[r], m[c])]
+    out = [[number(x / work[r][r]) for x in row] for r, row in enumerate(out)]
+    return flat(out) if vector else out
+
+
+SPREAD = {"power": lambda x, y: power(x, y), "from": lambda x, y: y - x, "into": lambda x, y: y / x}
 
 
 def power(a, b):
@@ -368,7 +428,7 @@ class Machine:
             return (text(a[0]) * max(0, integer(a[1], -1e9, 1e9)))[:TEXT_LIMIT] if isinstance(a[0], str) else (
                 number(a[0] * a[1]))
         if op in ("total", "lowest", "highest"):
-            items = [count(x) for x in self.lists.get(a[0], [])]
+            items = [count(x) for x in flat(self.lists.get(a[0], []))]
             if not items and op != "total":
                 raise ValueError("The list has 0 items")
             return number(sum(items)) if op == "total" else (min if op == "lowest" else max)(items)
@@ -383,6 +443,19 @@ class Machine:
             return math.floor(count(a[0]) + .5)
         if op == "math":
             return number(MATH[a[0]](count(a[1])))
+        if op == "atan2":
+            return math.degrees(math.atan2(*map(count, a)))
+        if op == "pairs":
+            pairs = zip(*(self.lists.get(name, []) for name in a))
+            return ("{" + ", ".join(f"{piece(key)}: {piece(x)}" for key, x in pairs) + "}")[:TEXT_LIMIT]
+        if op == "dot":
+            x, y = (flat(self.lists.get(name, [])) for name in a)
+            fitting(len(x), len(y))
+            return number(sum(map(operator.mul, x, y)))
+        if op in ("cell", "columns"):
+            rows = self.lists.get(a[-1], [])
+            row = rows[self.position(a[0], len(rows)) - 1]
+            return row[self.position(a[1], len(row)) - 1] if op == "cell" else len(row)
         if op == "args":
             values = (a[0],) + (a[1] if isinstance(a[1], tuple) else (a[1],))
             if len(values) > 24 or any(isinstance(v, (list, tuple)) for v in values):
@@ -573,6 +646,8 @@ class Machine:
                 items[self.position(a[0], len(items)) - 1] = a[2]
             if len(items) > LIST_LIMIT:
                 raise ValueError("List is full")
+        elif op in TABLE_STEPS:
+            self.table(op, a)
         elif op == "wait":
             return number(a[0], 0, 3600)
         elif op == "mark":
@@ -616,6 +691,64 @@ class Machine:
         else:
             raise ValueError(f"{op} is not on the virtual brick")
         return 0
+
+    def table(self, op, a):
+        """Steps with whole tables and arrays. A table is a list of rows here."""
+        if op == "put":
+            row, column, name, value = a
+            items = self.lists.setdefault(name, [])
+            items = items[self.position(row, len(items)) - 1]
+            items[self.position(column, len(items)) - 1] = kept(value, self.kinds and self.kinds.lists.get(name))
+            return
+        if op == "full":
+            value, rows, columns = count(a[0]), *(integer(x, 0, LIST_LIMIT) for x in a[1:3])
+            out = [[value] * columns for _ in range(rows)]
+        elif op == "identity":
+            size = integer(a[0], 0, LIST_LIMIT)
+            out = [[int(i == j) for j in range(size)] for i in range(size)]
+        elif op in ("row", "set_row", "delete_row"):
+            rows = self.lists.setdefault(a[1], [])
+            at = self.position(a[0], len(rows)) - 1
+            if op == "delete_row":
+                rows.pop(at)
+                return
+            if op == "row":
+                out = rows[at][:]
+            else:
+                source = self.lists.get(a[2], [])
+                self.even(source, rows)
+                rows[at] = [kept(x, self.kinds and self.kinds.lists.get(a[1])) for x in source]
+                return
+        elif op == "add_row":
+            source, rows = self.lists.get(a[0], []), self.lists.setdefault(a[1], [])
+            self.even(source, rows)
+            rows.append([kept(x, self.kinds and self.kinds.lists.get(a[1])) for x in source])
+            out = rows
+        else:
+            x = self.lists.get(a[op in ("combine", "spread")], [])
+            if op == "copy_array":
+                out = [row[:] if isinstance(row, list) else row for row in x]
+            elif op == "transpose":
+                out = [list(column) for column in zip(*x)]
+            elif op == "matmul":
+                out = matmul(x, self.lists.get(a[1], []))
+            elif op == "solve":
+                out = solve(x, self.lists.get(a[1], []))
+            elif op == "combine":
+                y = self.lists.get(a[2], [])
+                fitting(outline(x), outline(y))
+                out = like([number(BINARY[a[0]](*map(count, pair))) for pair in zip(flat(x), flat(y))], x)
+            else:
+                work, value = SPREAD.get(a[0]) or BINARY[a[0]], count(a[2])
+                out = like([number(work(count(y), value)) for y in flat(x)], x)
+        if len(flat(out)) > LIST_LIMIT:
+            raise ValueError("List is full")
+        self.lists[a[-1]] = out
+
+    @staticmethod
+    def even(source, rows):
+        if not source or rows and len(source) != len(rows[0]):
+            raise ValueError("Give each row the same number of items")
 
     def busy(self, stack):
         return self.active.get(id(stack)) in self.tasks
