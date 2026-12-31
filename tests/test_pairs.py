@@ -473,10 +473,104 @@ s.append((5, 6))
 for p in [p for p in s]:
     if p[0] == 5: s.remove(p)
 robot.write(len(s), 1)
+---
+from collections import deque
+walls = {(1, 0), (1, 1)}
+start, goal = (0, 0), (2, 0)
+came = {start: start}
+q = deque([start])
+while q:
+    x, y = q.popleft()
+    if (x, y) == goal:
+        break
+    for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+        a, b = x + dx, y + dy
+        if 0 <= a < 3 and 0 <= b < 3 and (a, b) not in walls and (a, b) not in came:
+            came[(a, b)] = (x, y)
+            q.append((a, b))
+steps = 0
+p = goal
+while p != start:
+    p = came[p]
+    steps += 1
+robot.write(steps, 1)
+names = sorted(["ccc", "a", "bb"], key=len)
+robot.write(names[0] + names[2], 2)
+if "ed" in "red":
+    robot.write(int("12") + float("1.5"), 3)
+---
+pts = [(3, 1), (1, 2)]
+best = pts[0]
+for p in pts:
+    if p[0] < best[0]:
+        best = p
+robot.write(best[0], 1)
+---
+pos = (1, 1)
+seen = set()
+for i in range(3):
+    old = pos
+    pos = (pos[0] + 1, pos[1])
+    seen.add(old)
+robot.write(len(seen), 1)
+---
+path = []
+p = (1, 2)
+path.append(p)
+last = path[-1]
+prev = last
+robot.write(prev[0], 1)
+---
+p = (1, 2)
+p = p
+robot.write(p[0], 1)
+---
+grid = [[0] * 3 for i in range(3)]
+start, goal = (0, 0), (2, 1)
+p = goal
+grid[p[0]][p[1]] = 5
+p = start
+grid[p[0]][p[1]] = 7
+robot.write(grid[2][1] + grid[0][0], 1)
 """
 
 # What the reader refuses, and why.
 REFUSED = r"""
+ListCopy
+a = [1, 2]
+b = a
+b.append(3)
+robot.write(len(a), 1)
+---
+ListCopy
+a = [1, 2]
+b = a
+a[0] = 5
+robot.write(b[0], 1)
+---
+ListCopy
+m = [[1, 2], [3, 4]]
+p = m[0]
+q = p
+m[0][0] = 9
+robot.write(q[0], 1)
+---
+ListCopy
+p = [1, 2]
+m = []
+m.append(p)
+q = p
+m[0][0] = 9
+robot.write(q[0], 1)
+---
+ListCopy
+def f(x):
+    x.append(3)
+a = [1, 2]
+b = a
+f(a)
+robot.write(len(b), 1)
+---
 PairList
 s = set()
 s.add([1, 2])

@@ -650,6 +650,28 @@ class Tables(Pairs, Sets):
                     refuse(value, "Use copy()", "ArrayCopy", name=ast.unparse(source))
                 refuse(value, "Copy the row with list()", "RowCopy", name=ast.unparse(source))
 
+    def same_as_copy(self, value, target, place):
+        """p = goal, two names for one list: is a copy just as good, because no list with these names ever changes?"""
+        if not isinstance(value, ast.Name) or not self.list_name(value, place) or self.shape(target) not in (None, "list"):
+            return False
+        key, body = self.key(value), [x for b in self.body for x in ast.walk(b)]
+        if any(isinstance(x, ast.arg) for x in self.assigned.get(key, ())) or any(
+                self.touches(b, k) for b in self.body for k in (key, self.key(target))):
+            return False
+        return self.fixed_pair(key, body) or not any(self.touches(b, k, cells=True) for b in self.body for k in {
+            self.key(x) for x in body if isinstance(x, ast.Name) and self.shape(x) in ("table", "groups")})
+
+    def fixed_pair(self, key, body):
+        """Does this name only ever get a tuple that is written out? Python never changes one."""
+        values = []
+        for x in body:
+            for t in x.targets if isinstance(x, ast.Assign) else ():
+                several = isinstance(t, (ast.Tuple, ast.List)) and isinstance(x.value, ast.Tuple) and len(t.elts) == len(
+                    x.value.elts)
+                values += [(a, v) for a, v in (zip(t.elts, x.value.elts) if several else [(t, x.value)])]
+        given = [v for t, v in values if isinstance(t, ast.Name) and self.key(t) == key]
+        return len(given) == len(self.assigned.get(key, ())) > 0 and all(isinstance(v, ast.Tuple) for v in given)
+
     def lent(self, value, number=None):
         """The names of tables that a function gives a row of: def f(m): return m[0]"""
         found = []

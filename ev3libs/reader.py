@@ -1565,6 +1565,8 @@ class Reader(Tables):
             target = targets[0]
             if target.id == "robot" and isinstance(value, ast.Call):
                 return []       # robot = Robot(): there is always one
+            if self.same_as_copy(value, target, place):
+                value = ast.copy_location(ast.Call(ast.Name("list", ast.Load()), [value], []), value)
             shape = self.shape(value)
             self.no_mix(target, self.shape(target))
             if shape is None and self.shape(target) not in (None, "list"):

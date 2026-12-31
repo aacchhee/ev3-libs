@@ -297,12 +297,13 @@ largest number left in each column. They stop the lesson with an arithmetic
 error if no number other than 0 is left. As the EV3 rounds, a matrix that is singular
 on paper can also give very large numbers instead.
 
-**Shared rows.** In Python `row = m[0]` is the row itself, and a change to one shows in
-the other. On the EV3 it is a copy. The reader looks for changes that could show
-the difference. If it finds one, it refuses the line and asks for `list(m[0])`. The same
-goes for `m.append(row)`, `for row in m`, `[[0] * 3] * 4`, `B = A` and a function that gives
-back its own input. It does not try to follow the lesson exactly, so it can also refuse
-a line that would have been fine.
+**Shared rows.** In Python `row = m[0]` is the row itself, and a change to one shows in the
+other. On the EV3 it is a copy. The reader looks for changes that could show the difference.
+If it finds one, it refuses the line and asks for `list(m[0])`. The same goes for
+`m.append(row)`, `for row in m`, `[[0] * 3] * 4`, `B = A` and a function that gives back its
+own input. `p = goal` for two simple lists or pairs is a copy as well. It works if no list
+with these names changes in the lesson. The reader does not try to follow the lesson exactly,
+so it can also refuse a line that would have been fine.
 
 An input that a function gives a new value, as in `x = F @ x`, becomes a name of the
 function's own from there on. The list of the caller stays as it is, as in Python.
