@@ -72,10 +72,12 @@ First readings on a real EV3, with lessons from Studio, on 31 December 2026:
 | Distance | Reasonable up to about 200 cm, then 255. Also 255 with nothing in front. Jumps between values without a proper wall |
 | Two ultrasonic sensors, inputs 1 and 4 | Steady and correct side by side at one wall 50 cm away, at 90° and back to back |
 | Three temperature probes, inputs 1 to 3 | The same temperature on all three, rising when held in a hand |
+| The same three, recorded | CSV downloaded, the column of the probe held in a hand rises |
 
 The notes do not say whether the light and ultrasonic sensors were NXT or EV3
 ones. Still open are three ultrasonic sensors in a closed box, a comparison
-with a thermometer, a recording of the three probes and step 6.
+with a thermometer, a long recording with a look at its times (step 5) and
+step 6.
 
 The full list, with sound and screen only and no motors:
 
