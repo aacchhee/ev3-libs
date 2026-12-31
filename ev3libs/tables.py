@@ -6,7 +6,7 @@ each name keeps one shape in the whole lesson:
     list      [1, 2]              a list on the EV3
     table     [[1, 2], [3, 4]]    rows of one length
     dict      {"a": 1}            two lists: the keys and the values
-    set       {1, 2}              see sets.py
+    set       {1, 2}              see sets.py, and pairs.py for {(1, 2)}
     groups    {"a": [1, 2]}       a dictionary of lists, see sets.py
     vector    np.array([1, 2])    a list that calculates
     matrix    np.eye(2)           a table that calculates
@@ -17,8 +17,9 @@ Where that could make a difference, the reader refuses the line and asks for lis
 
 import ast
 
+from .pairs import KEYED, Pairs, looked_at
 from .sets import JOINING, SET_OPERATORS, Sets
-from .steps import node, refuse, returns
+from .steps import attribute, node, refuse, returns
 
 LISTS, TABLES, ARRAYS = ("list", "vector"), ("table", "matrix"), ("vector", "matrix")
 ROWS = {"table": "list", "matrix": "vector", "groups": "list"}      # what m[i] and g[key] are
@@ -36,13 +37,6 @@ CHANGING = ("append", "clear", "extend", "insert", "pop", "remove", "reverse", "
             "add", "discard")
 
 
-def attribute(n, *names):
-    """x.keys() → "keys", if it is one of these names."""
-    if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in names:
-        return n.func.attr
-    return None
-
-
 def rowwise(n):
     """m[i], not m[1:3] or m[i, j]"""
     return isinstance(n, ast.Subscript) and not isinstance(n.slice, (ast.Slice, ast.Tuple))
@@ -55,7 +49,7 @@ def copied(x):
     return new
 
 
-class Tables(Sets):
+class Tables(Pairs, Sets):
     """What each name holds, and the steps for tables, dictionaries and arrays."""
 
     # Shapes
@@ -93,14 +87,16 @@ class Tables(Sets):
     def find_shapes(self, tree):
         """What each name of the lesson holds. Go on until nothing new turns up."""
         self.shapes, self.given = {}, {}
+        self.paired_names, self.pairing = set(), set()      # names and functions with pairs in their sets or keys
         nodes = list(ast.walk(tree))
         while True:
-            before = dict(self.shapes), dict(self.given)
+            before = dict(self.shapes), dict(self.given), len(self.paired_names), len(self.pairing)
             for n in nodes:
+                self.note_pairs(n)
                 if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
                     for t in n.targets if isinstance(n, ast.Assign) else [n.target]:
                         self.bind(t, n.value)
-                        if rowwise(t) and self.shape(n.value) == "list" and self.shape(t.value) == "dict":
+                        if self.by_key(t) and self.shape(n.value) == "list" and self.shape(t.value) == "dict":
                             self.hold_lists(t.value)
                 elif isinstance(n, (ast.For, ast.comprehension)):
                     self.bind_items(n.target, n.iter)
@@ -110,7 +106,7 @@ class Tables(Sets):
                 elif attribute(n, "append") and len(n.args) == 1 and isinstance(n.func.value, ast.Name):
                     if self.shape(n.args[0]) in LISTS:
                         self.hold(n.func.value, "table")
-                elif attribute(n, "append", "extend") and rowwise(n.func.value) and self.shape(
+                elif attribute(n, "append", "extend") and self.by_key(n.func.value) and self.shape(
                         n.func.value.value) == "dict":
                     self.hold_lists(n.func.value.value)
                 elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in self.functions:
@@ -122,7 +118,9 @@ class Tables(Sets):
                             self.hold_lists(v)      # add(g, a, b) puts the first list in g
             for fn in self.functions.values():
                 self.given[fn.name] = self.returned(fn)
-            if before == (self.shapes, self.given):
+                if self.given[fn.name] in ("set", *KEYED) and any(self.holds_pairs(r.value) for r in returns(fn)):
+                    self.pairing.add(fn.name)
+            if before == (self.shapes, self.given, len(self.paired_names), len(self.pairing)):
                 break
 
     def hold(self, name, shape):
@@ -152,10 +150,12 @@ class Tables(Sets):
 
     def bind_items(self, target, source):
         """The shape of the items that a loop goes through."""
-        if attribute(source, "items"):
-            if self.shape(source.func.value) == "groups" and isinstance(target, ast.Tuple) and len(
-                    target.elts) == 2 and isinstance(target.elts[1], ast.Name):
-                self.hold(target.elts[1], "list")
+        entries = source.func.value if attribute(source, "items") else getattr(source, "entries", (None, None))[1]
+        if entries and (attribute(source, "items") or isinstance(target, ast.Tuple)):
+            if isinstance(target, ast.Tuple) and len(target.elts) == 2:
+                for t, sure in zip(target.elts, (self.holds_pairs(entries), self.shape(entries) == "groups")):
+                    if sure and isinstance(t, ast.Name):
+                        self.hold(t, "list")
             return
         if attribute(source, "values") and self.shape(source.func.value) == "groups" and isinstance(target, ast.Name):
             return self.hold(target, "list")
@@ -168,7 +168,8 @@ class Tables(Sets):
         elif call == "reversed" and source.args:
             self.bind_items(target, source.args[0])
         elif isinstance(target, ast.Name):
-            self.hold(target, ROWS.get(self.shape(source)) if self.shape(source) in TABLES else None)
+            self.hold(target, ROWS.get(self.shape(source)) if self.shape(source) in TABLES else "list" if self.gives_pairs(
+                source) else None)
 
     def returned(self, fn):
         """The shape that a function gives back, or a list of shapes for several values."""
@@ -214,7 +215,7 @@ class Tables(Sets):
             inside = self.shape(n.value)
             if isinstance(n.slice, ast.Slice):
                 return inside
-            return ROWS.get(inside) if rowwise(n) else None
+            return ROWS.get(inside) if rowwise(n) or inside == "groups" else None
         if isinstance(n, ast.Attribute):
             return self.array_shape(n.value) if n.attr == "T" else None
         return self.call_shape(n) if isinstance(n, ast.Call) else None
@@ -257,6 +258,8 @@ class Tables(Sets):
             if f.attr == "dot" and inside in ARRAYS and len(args) == 1:
                 return self.product_shape(inside, self.shape(args[0]))
             if f.attr in ("keys", "values") and inside == "dict" or f.attr == "keys" and inside == "groups":
+                return "table" if f.attr == "keys" and self.holds_pairs(f.value) else "list"
+            if f.attr == "pop" and inside == "set" and self.holds_pairs(f.value):
                 return "list"
             if f.attr in JOINING and inside == "set":
                 return "set"
@@ -274,7 +277,10 @@ class Tables(Sets):
             if f.id == "set":
                 return "set"
             if f.id in ("list", "sorted"):
-                return "table" if args and self.shape(args[0]) == "table" else "list"
+                first = looked_at(n) if getattr(n, "keyed", False) else args[0] if args else None
+                return "table" if first is not None and self.gives_pairs(first) else "list"
+            if getattr(n, "keyed", False):
+                return "list" if self.gives_pairs(looked_at(n)) else None
         return None
 
     def separate_inputs(self):
@@ -335,7 +341,7 @@ class Tables(Sets):
             if rowwise(x) and isinstance(x.ctx, ast.Load) and self.shape(x.value) in TABLES and not (
                     field == "value" and rowwise(parent)):
                 return copied(x)
-            if rowwise(x) and isinstance(x.ctx, ast.Load) and self.shape(x.value) == "groups" and not (
+            if self.by_key(x) and isinstance(x.ctx, ast.Load) and self.shape(x.value) == "groups" and not (
                     field == "value" and (rowwise(parent) and not isinstance(parent.ctx, ast.Load)
                                           or isinstance(parent, ast.Attribute) and parent.attr in CHANGING)):
                 return copied(x)
@@ -361,13 +367,14 @@ class Tables(Sets):
     def sort_out(self):
         """Note which names are lists, tables and dictionaries."""
         self.tables, self.dicts, self.groups = set(), {}, {}
+        self.pair_lists = set()         # lists on the EV3 in which every item stands for a pair
         for key, shape in self.shapes.items():
             if isinstance(key, tuple) and key[1] in [a.arg for a in self.functions[key[0]].args.args]:
                 continue        # an input stands for the list that the function is called with
-            self.register(key, shape)
+            self.register(key, shape, key in self.paired_names)
 
-    def register(self, name, shape):
-        """Get a name ready to hold this shape."""
+    def register(self, name, shape, pairs=False):
+        """Get a name ready to hold this shape. With pairs, its items or its keys are pairs."""
         if shape in LISTS or shape == "set":
             self.lists.add(name)
         elif shape is not None:
@@ -382,6 +389,8 @@ class Tables(Sets):
             word = name if isinstance(name, str) else name[1]
             self.groups[name] = tuple(self.fresh(f"{word[:20]}_{part}") for part in ("keys", "starts", "items"))
             self.lists.update(self.groups[name])
+        if pairs:
+            self.pair_lists.add(self.keys_of(name))
         return name
 
     def receiver(self):
@@ -406,7 +415,7 @@ class Tables(Sets):
         name = place.renamed.get(n.id, n.id)
         if self.key(n) in names or name != n.id and name in names:
             if name not in names:       # a name of one function
-                self.register(name, self.shapes[self.key(n)])
+                self.register(name, self.shapes[self.key(n)], self.key(n) in self.paired_names)
             return name
         return None
 
@@ -448,7 +457,7 @@ class Tables(Sets):
         if self.before is None:
             self.store_first()
         name = self.temporary(shape, place) if shape in ARRAYS else self.register(self.fresh(
-            "set" if shape == "set" else "table"), shape)
+            "set" if shape == "set" else "table"), shape, self.holds_pairs(n))
         self.prepare(*self.make(name, n, place, shape))
         return name
 
@@ -466,7 +475,7 @@ class Tables(Sets):
 
         for x in ast.walk(n):
             if isinstance(x, ast.Subscript) and not isinstance(x.ctx, ast.Load):
-                if same(x.value) and (not cells or isinstance(x.slice, ast.Tuple)) or isinstance(
+                if same(x.value) and (not cells or isinstance(x.slice, ast.Tuple) and self.shape(x.value) in TABLES) or isinstance(
                         x.value, ast.Subscript) and same(x.value.value):
                     return True
             elif isinstance(x, ast.AugAssign) and isinstance(x.target, ast.Subscript) and same(
@@ -641,6 +650,28 @@ class Tables(Sets):
                     refuse(value, "Use copy()", "ArrayCopy", name=ast.unparse(source))
                 refuse(value, "Copy the row with list()", "RowCopy", name=ast.unparse(source))
 
+    def same_as_copy(self, value, target, place):
+        """p = goal, two names for one list: is a copy just as good, because no list with these names ever changes?"""
+        if not isinstance(value, ast.Name) or not self.list_name(value, place) or self.shape(target) not in (None, "list"):
+            return False
+        key, body = self.key(value), [x for b in self.body for x in ast.walk(b)]
+        if any(isinstance(x, ast.arg) for x in self.assigned.get(key, ())) or any(
+                self.touches(b, k) for b in self.body for k in (key, self.key(target))):
+            return False
+        return self.fixed_pair(key, body) or not any(self.touches(b, k, cells=True) for b in self.body for k in {
+            self.key(x) for x in body if isinstance(x, ast.Name) and self.shape(x) in ("table", "groups")})
+
+    def fixed_pair(self, key, body):
+        """Does this name only ever get a tuple that is written out? Python never changes one."""
+        values = []
+        for x in body:
+            for t in x.targets if isinstance(x, ast.Assign) else ():
+                several = isinstance(t, (ast.Tuple, ast.List)) and isinstance(x.value, ast.Tuple) and len(t.elts) == len(
+                    x.value.elts)
+                values += [(a, v) for a, v in (zip(t.elts, x.value.elts) if several else [(t, x.value)])]
+        given = [v for t, v in values if isinstance(t, ast.Name) and self.key(t) == key]
+        return len(given) == len(self.assigned.get(key, ())) > 0 and all(isinstance(v, ast.Tuple) for v in given)
+
     def lent(self, value, number=None):
         """The names of tables that a function gives a row of: def f(m): return m[0]"""
         found = []
@@ -694,7 +725,7 @@ class Tables(Sets):
         given = self.answers[call.func.id]
         if shape not in (None, given):
             refuse(call, f"Keep one kind of list in {call.func.id}", "ShapeMixed", name=call.func.id)
-        return self.register(self.answer_name(call.func.id, "list"), given)
+        return self.register(self.answer_name(call.func.id, "list"), given, call.func.id in self.pairing)
 
     def copy_steps(self, name, source, shape):
         if shape == "set":
@@ -713,7 +744,8 @@ class Tables(Sets):
 
     def aside(self, name, n, place, shape):
         """The new content is made from the old, so finish it under another name first."""
-        other = self.temporary(shape, place) if shape in ARRAYS else self.register(self.fresh("new_table"), shape)
+        other = self.temporary(shape, place) if shape in ARRAYS else self.register(
+            self.fresh("new_table"), shape, self.keys_of(name) in self.pair_lists)
         return [*self.make(other, n, place, shape), *self.copy_steps(name, other, shape)]
 
     def fill_table(self, name, n, place, clear=True):
@@ -722,6 +754,21 @@ class Tables(Sets):
                 return self.fill_table(name, n.right, place, False)
             return self.aside(name, n, place, "table")
         out = [node("delete_all", name)] if clear else []
+        source = n.args[0] if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in (
+            "list", "sorted") and n.func.id not in self.functions and n.args else n
+        if getattr(n, "keyed", False) and isinstance(n.func, ast.Name):
+            return self.fill_ranked(name, n, place, clear)
+        if self.is_codes(source):
+            codes = self.codes(source, place)
+            if source is not n and n.func.id == "sorted":
+                order = self.fresh("sorted_pairs")
+                self.lists.add(order)
+                out = [node("delete_all", order), *self.copied(order, codes), node(
+                    "sort", order, self.descending(n)), *out]
+                codes = order
+            return out + self.rows_of_pairs(name, codes)
+        if source is not n and n.func.id == "sorted":
+            refuse(n, "Sort the rows by a number", "SortKey")
         if isinstance(n, (ast.List, ast.Tuple)):
             if len({len(x.elts) for x in n.elts if isinstance(x, (ast.List, ast.Tuple))}) > 1:
                 refuse(n, "Give each row the same number of items", "RowLength")
@@ -808,20 +855,19 @@ class Tables(Sets):
                 refuse(n, "Use dictionary items", "Absent", name="**")
             for v in n.values:
                 self.plain_value(n, v)
-            fixed = [k.value for k in n.keys if isinstance(k, ast.Constant)]
-            if clear and len(fixed) == len(n.keys) == len(set(fixed)):
+            if clear and self.all_different(n.keys):
                 for k, v in zip(n.keys, n.values):
-                    out += [node("append", self.expr(k, place), keys), node("append", self.expr(v, place), values)]
+                    out += [node("append", self.as_key(k, name, place), keys), node("append", self.expr(v, place), values)]
                 return out
             for k, v in zip(n.keys, n.values):
-                key = self.simple(k, place)     # here Python works out the key first
+                key = self.simple(self.as_key(k, name, place), place)   # here Python works out the key first
                 out.append(self.put(name, key, self.simple(v, place)))
             return out
         if isinstance(n, ast.DictComp):
             self.plain_value(n, n.value)
 
             def one(within):
-                key = self.simple(n.key, within)
+                key = self.simple(self.as_key(n.key, name, within), within)
                 return [self.put(name, key, self.simple(n.value, within))]
 
             return out + self.comprehension(name, n, place, one)
@@ -848,7 +894,7 @@ class Tables(Sets):
         if op == "update" and len(args) == 1 and not n.keywords and isinstance(args[0], ast.Dict):
             return self.fill_dict(name, args[0], place, False)
         if op == "pop" and len(args) == 1 and not n.keywords:
-            key = self.simple(args[0], place)
+            key = self.simple(self.as_key(args[0], name, place), place)
             return [*([node("set", target, self.look(name, key))] if target else []), *self.forget(name, key)]
         refuse(n, f"Unsupported dictionary method: {op}", "DictMethod", name=op)
 
@@ -856,7 +902,7 @@ class Tables(Sets):
         """d.get(key, 0) as a value."""
         name, op, args = self.dict_name(n.func.value, place), n.func.attr, n.args
         if op == "get" and len(args) in (1, 2) and not n.keywords:
-            key = self.expr(args[0], place)
+            key = self.as_key(args[0], name, place)
             if isinstance(key, dict) and self.before is not None:
                 key = self.simple(key, place)
             key = self.once(key, "key")
@@ -897,6 +943,10 @@ class Tables(Sets):
     def table_method(self, n, place):
         """m.append([1, 2]) and its relatives."""
         name, op, args = self.table_name(n.func.value, place), n.func.attr, n.args
+        if op == "sort" and self.shape(n.func.value) == "table":
+            if not getattr(n, "keyed", False):
+                refuse(n, "Sort the rows by a number", "SortKey")
+            return self.fill_ranked(name, n, place)
         if self.shape(n.func.value) == "table" and not n.keywords:
             if op == "append" and len(args) == 1:
                 return self.add_row(name, args[0], place)
@@ -904,6 +954,16 @@ class Tables(Sets):
                 return [node("delete_all", name)]
             if op == "extend" and len(args) == 1:
                 return self.more_rows(name, args[0], place)
+            if op == "remove" and len(args) == 1 and self.shape(args[0]) == "list":
+                found, at = self.row_found(args[0], n.func.value, place)
+                return [node("delete_row", node("choose", node("equal", found, 1), at, 0), name)]
+            if op == "reverse" and not args:
+                other, at = self.register(self.fresh("new_table"), "table"), self.fresh("row_number")
+                row = self.register(self.fresh("row"), "list")
+                here = node("variable", at)
+                return [node("copy_array", name, other), node("delete_all", name), node("set", at, node(
+                    "plus", node("size", other), 1)), node("repeat", node("size", other), body=[
+                        node("change", at, -1), node("row", here, other, row), node("add_row", row, name)])]
             if op == "pop" and len(args) < 2:
                 where = self.item_number(args[0], name, place) if args else node("size", name)
                 return [node("delete_row", where, name)]
@@ -919,7 +979,7 @@ class Tables(Sets):
         source = n.func.value
         group = self.group_row(source, place)
         if group:
-            at, _, _ = self.group_at(group[0], self.expr(group[1], place))
+            at, _, _ = self.group_at(group[0], self.as_key(group[1], group[0], place))
             return self.group_copy(name, group[0], at)
         if attribute(source, "pop"):
             table = self.table_name(source.func.value, place)

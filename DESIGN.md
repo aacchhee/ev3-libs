@@ -213,18 +213,20 @@ gives each name one shape. A name with two shapes is refused.
 | Dictionary | `{"red": 1}` | Two lists, one for the keys and one for the values |
 | Dictionary of lists | `{"a": [1, 2], "b": []}` | Three lists: the keys, where the list of each key begins, and all values one after the other |
 | Set | `{1, 2, 3}` | One list without repeats |
+| Set or keys with pairs | `{(1, 2)}`, `{(0, 0): 5}` | The same lists, with one value for each pair |
 | Queue | `deque([1, 2])` | A list |
 | Vector | `np.array([1, 2])` | A list that calculates |
 | Matrix | `np.eye(3)` | A table that calculates |
 
 **Tables** can use `m[i][j]`, `m[i]`, `len`, `append`, `extend`, `pop`, `clear`,
-`del m[i]`, `+=`, comprehensions, `for row in m` and `for x, y in m`, also inside
+`del m[i]`, `+=`, `reverse`, `sort` with `key=`, comprehensions, `(1, 2) in m` and `m.remove((1, 2))`,
+`for row in m` and `for x, y in m`, also inside
 `enumerate` and `zip`. All rows have the same length and none is empty.
 
 **Dictionaries** can use `d[key]`, `d[key] = value`, `d[key] += 1`, `in`, `len`, `del`,
 `get`, `pop`, `keys`, `values`, `items`, `update` with `{…}`, `copy`,
-`clear` and comprehensions. The keys are all numbers or all text, and so are the
-values. A search looks at one key after the other, so a dictionary with
+`clear` and comprehensions. The keys are all numbers, all text or all pairs. The values are
+all numbers or all text. A search looks at one key after the other, so a dictionary with
 hundreds of keys is slow. `get` without a second input gives `None` for a missing key.
 
 **Dictionaries of lists** can also use `g[key].append(v)` and the other list methods,
@@ -235,22 +237,49 @@ single values. A list that is taken out is a copy, see "Shared rows" below.
 
 **Sets** can use `{1, 2}`, `set()`, `set(list)`, `add`, `remove`, `discard`, `pop`, `clear`, `update`,
 `copy`, `in`, `len`, `|`, `&`, `-`, `^`, `|=` and the like, `union`, `intersection`, `difference`,
-`symmetric_difference`, the comparisons `<= < >= > ==`, and comprehensions. A set holds numbers or text. It keeps the order in which
+`symmetric_difference`, the comparisons `<= < >= > ==`, and comprehensions. A set holds numbers, text or pairs. It keeps the order in which
 the values came, where Python has no fixed order, so a lesson should not depend
 on it. A search looks at one value after the other.
+
+**Pairs** such as `(x, y)` can stand in a set or be the key of a dictionary, for example on a map:
+
+```python
+seen = {(0, 0)}
+steps = {(0, 0): 0}
+if (x, y) not in seen:
+    seen.add((x, y))
+    steps[(x, y)] = steps[(0, 0)] + 1
+for x, y in sorted(seen):
+    robot.write(f"{x} {y}")
+```
+
+`pos = (x, y)` is a list of two items, also `for pos in seen`, `pos = seen.pop()` and
+`pos = min(seen, key=…)`. A set or a dictionary keeps `x * 4096 + y` instead, so that a pair is as fast to
+find as a number. Both numbers have to be whole and from -2047 to 2047. Otherwise the
+lesson stops with "Number out of range". A pair of two texts is kept as one text. A number with a
+text, or three values, is refused. A pair on the screen has square brackets, `[1, 2]`, except inside a
+set or a dictionary. Two lists can be compared with `==` and `!=`.
 
 **Queues.** `deque` becomes a list. `append` with `pop` makes a stack, `append` with `popleft` a
 queue, and `appendleft` works too. `maxlen` and `rotate` do not exist here. It prints as a list.
 
 **Text** can use `s[1]`, `s[-1]`, slices without a step, `len`, `for c in s`, `list(s)` and `split`
-at spaces or at a fixed text. `"a" in s` and `int("12")` are refused.
+at spaces or at a fixed text. `"a" in s` looks for a part of the text. `int(s)` and `float(s)` read
+digits with a sign and, for `float`, a point, with spaces around them. Anything else, also `1e5`, stops
+the lesson with "Text is not a number".
 
 **None** can be stored, given back, printed and compared with `is`, `is not` and `==`. A number
 holds NaN for it, and a text holds the word `None`, so the text `"None"` counts as `None` too.
 Calculating with it stops the lesson.
 
 **Small functions.** `any`, `all`, `math.gcd`, `random.gauss`, and `min` and `max` with
-`key=` and a function, `len`, `d.get` or a `lambda` with one input. `sort` and `sorted` have no `key`.
+`key=` and a function, `len`, `d.get` or a `lambda` with one input.
+
+**Sorting.** `sort` and `sorted` put numbers in order, or anything by a number that `key=` gives: `sorted(names, key=len)`,
+`sorted(points, key=lambda p: p[0])`, `sorted(d, key=d.get)`, and
+`for name, score in sorted(d.items(), key=lambda e: e[1], reverse=True)`. Equal ones keep their order.
+Text cannot be sorted by its letters, and a key cannot be a pair.
+
 `pow(a, b, n)` is exact for `n` up to 16777216, and also takes `b = -1`. `& | ^ ~ << >>` work with 32-bit whole
 numbers. `assert` stops the lesson with fault 26 and, in the simulator, shows its text.
 
@@ -268,12 +297,13 @@ largest number left in each column. They stop the lesson with an arithmetic
 error if no number other than 0 is left. As the EV3 rounds, a matrix that is singular
 on paper can also give very large numbers instead.
 
-**Shared rows.** In Python `row = m[0]` is the row itself, and a change to one shows in
-the other. On the EV3 it is a copy. The reader looks for changes that could show
-the difference. If it finds one, it refuses the line and asks for `list(m[0])`. The same
-goes for `m.append(row)`, `for row in m`, `[[0] * 3] * 4`, `B = A` and a function that gives
-back its own input. It does not try to follow the lesson exactly, so it can also refuse
-a line that would have been fine.
+**Shared rows.** In Python `row = m[0]` is the row itself, and a change to one shows in the
+other. On the EV3 it is a copy. The reader looks for changes that could show the difference.
+If it finds one, it refuses the line and asks for `list(m[0])`. The same goes for
+`m.append(row)`, `for row in m`, `[[0] * 3] * 4`, `B = A` and a function that gives back its
+own input. `p = goal` for two simple lists or pairs is a copy as well. It works if no list
+with these names changes in the lesson. The reader does not try to follow the lesson exactly,
+so it can also refuse a line that would have been fine.
 
 An input that a function gives a new value, as in `x = F @ x`, becomes a name of the
 function's own from there on. The list of the caller stays as it is, as in Python.

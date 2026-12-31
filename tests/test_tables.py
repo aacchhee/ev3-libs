@@ -564,9 +564,13 @@ TableIndex
 m = [[1, 2]]
 robot.write(m[0, 1], 1)
 ---
-TableMethod
+SortKey
 m = [[1, 2]]
 m.sort()
+---
+TableMethod
+m = [[1, 2]]
+m.insert(0, [3, 4])
 ---
 ShapeMixed
 m = [[1, 2]]

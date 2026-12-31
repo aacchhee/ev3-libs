@@ -205,7 +205,13 @@ PYTHON_OPERATIONS = {op: dict(kind=kind, args=args) for op, kind, args in (
     ("power_mod", "value", dict(a=2, b=10, n=7)),
     ("letter", "value", dict(index=1, text="Hello")),
     ("part", "value", dict(text="Hello", first=1, last=2)),
-    ("members", "value", dict(name="@scores")),         # a set as text
+    ("to_number", "value", dict(text="12", kind="int float".split())),
+    ("inside", "bool", dict(part="e", text="Hello")),
+    # A pair (2, 3) in a set or as a key is one number, or one text with a mark between its two texts.
+    ("pair", "value", dict(a=2, b=3)),
+    ("pair_of", "value", dict(name="@scores")),
+    ("unpair", "value", dict(part=1, pair=0)),
+    ("members", "value", dict(name="@scores", pairs=False)),        # a set as text
     ("fail", "action", dict(text="")),
     # A table keeps its rows one after the other. Every row has as many items as the first.
     ("cell", "value", dict(row=1, column=1, name="@table")),
@@ -215,9 +221,9 @@ PYTHON_OPERATIONS = {op: dict(kind=kind, args=args) for op, kind, args in (
     ("set_row", "action", dict(row=1, name="@table", source="@scores")),
     ("add_row", "action", dict(source="@scores", name="@table")),
     ("delete_row", "action", dict(row=1, name="@table")),
-    ("pairs", "value", dict(name="@scores", values="@scores")),
+    ("pairs", "value", dict(name="@scores", values="@scores", pairs=False)),
     # A dictionary of lists: the keys, where the list of each key begins, and the items of all lists.
-    ("groups", "value", dict(name="@scores", starts="@scores", values="@scores")),
+    ("groups", "value", dict(name="@scores", starts="@scores", values="@scores", pairs=False)),
     # Arrays are tables, or lists for vectors. The result goes to the last name.
     ("combine", "action", dict(operation="plus minus multiply divide".split(), a="@array", b="@array", to="@array")),
     ("spread", "action", dict(operation="plus minus multiply divide power from into".split(), a="@array", value=2,

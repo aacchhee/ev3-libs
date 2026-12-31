@@ -177,6 +177,15 @@ class Kinds:
             raise Unsupported("Use several inputs only when calling a My Block")
         if op in ("letter", "part") and self.of(args[op == "letter"], env) in ("n", "b"):
             raise Unsupported("Use text here, not a number")
+        if op in ("to_number", "inside") and any(self.of(x, env) in ("n", "b") for x in args[:1 + (op == "inside")]):
+            raise Unsupported("Use text here, not a number")
+        if op in ("pair", "pair_of", "unpair"):
+            kinds = {{"b": "n"}.get(kind, kind) for kind in (
+                [self.stored(self.lists, args[0])] if op == "pair_of" else [
+                    self.of(x, env) for x in args[op == "unpair":]])} - {None}
+            if len(kinds) > 1:
+                raise Unsupported("Use two numbers or two texts in a pair")
+            return kinds.pop() if kinds else None
         if op in ("join", "items", "decimals", "copies", "pairs", "members", "groups", "letter", "part"):
             return "t"
         if op == "nothing":
@@ -482,7 +491,13 @@ class Compiler(Arrays, Words):
 
         if op == "nothing":
             return NAN
-        if op in ("bits", "gcd", "power_mod"):
+        if op == "pair":
+            return self.make_pair(count(a[0]), count(a[1]))
+        if op == "pair_of":
+            return self.make_pair(*self.two_of(a[0]))
+        if op == "unpair":
+            return self.part_of_pair(a[0], count(a[1]))
+        if op in ("bits", "gcd", "power_mod", "to_number"):
             return getattr(self, op)(a, env)
         if op == "power":
             return self.power(count(a[0]), count(a[1]))
@@ -919,7 +934,11 @@ class Compiler(Arrays, Words):
         if op == "items":
             return self.listed(a[0])
         if op in ("pairs", "members", "groups"):
-            return self.listed(*a, braces=True)
+            return self.listed(*a[:-1], braces=True, pairs=a[-1])
+        if op in ("pair", "pair_of"):
+            return self.make_pair_text(*(self.in_memory(x, env) for x in a) if op == "pair" else self.two_of(a[0]))
+        if op == "unpair":
+            return self.part_of_pair_text(a[0], self.in_memory(a[1], env))
         if op in ("letter", "part"):
             return getattr(self, op)(a, env)
         return self.cell(a, env) if op == "cell" else self.item(a, env)
@@ -987,6 +1006,8 @@ class Compiler(Arrays, Words):
             return self.compare(SIGNS[op], *(self.number(x, env, logical=True) for x in a), yes, no)
         if op == "contains":
             return self.contains(a[0], a[1], env, yes, no)
+        if op == "inside":
+            return self.is_part(a, env, yes, no)
         if op == "is_none":
             return self.is_none(a[0], env, yes, no)
         if op == "button_is":
@@ -1622,7 +1643,7 @@ class Compiler(Arrays, Words):
                 self.store(name, position, value)
                 t.emit(ev.opAdd32, size, 1, size)
 
-    def listed(self, name, *more, braces=False):
+    def listed(self, name, *more, braces=False, pairs=False):
         """Spell a list like Python does, cut to the longest text. With braces it is a set, or with more
         lists a dictionary: the keys and the values, or the keys, where the list of each begins, and all items."""
         t = self.t
@@ -1638,8 +1659,20 @@ class Compiler(Arrays, Words):
             t.emit(ev.opMove8_8, 0, end)
             t.emit(ev.opStrings, ev.DUPLICATE, both, out)
 
-        def item(name, i):
+        def item(name, i, pair=False):
             value, kind = self.load(name, i), self.lists[name][0]
+            if pair:
+                add(quoted("("))
+                for part in (1, 2):
+                    with self.scratch():
+                        if kind == "t":
+                            add(quoted("'"))
+                            add(self.part_of_pair_text(part, value))
+                            add(quoted("'"))
+                        else:
+                            add(self.spelled(self.part_of_pair(part, value)))
+                    add(quoted(", " if part == 1 else ")"))
+                return
             if kind == "t" and self.nothing:
                 same, other, after = t.take(1), self.label(), self.label()
                 t.emit(ev.opStrings, ev.COMPARE, value, quoted(NOTHING), same)
@@ -1706,7 +1739,7 @@ class Compiler(Arrays, Words):
                     self.jump(ev.opJr_Neq32, inside, column, 0)
                     add(quoted("["))
                     t.label(inside)
-                item(name, i)
+                item(name, i, pairs)
                 if starts:
                     group(i)
                 elif values:

@@ -29,3 +29,10 @@ def returns(fn):
     for n in ast.walk(fn):
         if isinstance(n, ast.Return):
             yield n
+
+
+def attribute(n, *names):
+    """x.keys() → "keys", if it is one of these names."""
+    if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in names:
+        return n.func.attr
+    return None

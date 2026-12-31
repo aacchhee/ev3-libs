@@ -176,6 +176,7 @@ class Reader(Tables):
         self.parts = {}         # which part of a line each step and value was made from
         self.instead = {}       # parts that the reader made to stand for others
         self.made = set()       # names that the reader gave
+        self.outer = {}         # a name in the first list of a comprehension -> the same name outside
         self.paired = {}        # steps that belong to the step after them
         self.now = None         # the current statement
         self.stack = 0          # a number for each stack of the lesson
@@ -465,7 +466,7 @@ class Reader(Tables):
             if key in self.lists:
                 self.lists.add(self.variants[key])
             elif key in self.shapes:
-                self.register(self.variants[key], self.shapes[key])
+                self.register(self.variants[key], self.shapes[key], key in self.paired_names)
         return self.variants[key]
 
     @staticmethod
@@ -876,10 +877,11 @@ class Reader(Tables):
         view = attribute(n, "keys", "values")
         if view and not n.args:
             name = self.group_name(n.func.value, place)
-            if name and view == "keys":
-                return self.groups[name][0]
-            name = self.dict_name(n.func.value, place)
-            return name and self.dicts[name][view == "values"]
+            name = self.groups[name][0] if name and view == "keys" else None
+            if name is None:
+                name = self.dict_name(n.func.value, place)
+                name = name and self.dicts[name][view == "values"]
+            return None if name in self.pair_lists else name
         return self.known_as(n, place, self.lists)
 
     def constant_list(self, n):
@@ -1075,6 +1077,11 @@ class Reader(Tables):
             return out + self.copied(name, self.held(n, place))
         if attribute(n, "split"):
             return out + self.split(name, n, place)
+        if getattr(n, "keyed", False) and call:
+            return self.fill_ranked(name, n, place, clear) if n.func.id == "sorted" else out + self.copied(
+                name, self.best(n, place))
+        if attribute(n, "pop") and self.shape(n.func.value) == "set":
+            return [*self.taken(lambda: self.pair_list(name, self.set_value(n, place), clear))]
         if attribute(n, "get") and self.group_name(n.func.value, place) and not n.keywords:
             if len(n.args) != 2:
                 refuse(n, "Give get a second value", "DictGet", name=ast.unparse(n.args[0]) if n.args else "key")
@@ -1082,7 +1089,8 @@ class Reader(Tables):
                 row = self.fresh("list")
                 self.lists.add(row)
                 return [*self.fill(row, n, place), *self.copied(name, row)]
-            group, key = self.group_name(n.func.value, place), self.simple(n.args[0], place)
+            group, key = self.group_name(n.func.value, place), None
+            key = self.simple(self.as_key(n.args[0], group, place), place)
             other = self.taken(lambda: self.fill(name, n.args[1], place, False))
             found = self.taken(lambda: self.group_copy(name, group, self.group_at(group, key)[0]))
             return out + [node("if_else", node("contains", key, self.groups[group][0]), body=found, otherwise=other)]
@@ -1138,6 +1146,18 @@ class Reader(Tables):
         for t in names_in(*(g.target for g in n.generators)):
             if sum(x.id == t for x in self.every_name()) > sum(x.id == t for x in inside):
                 renamed[t] = self.fresh(t)
+        for x in ast.walk(n.generators[0].iter):
+            # Python reads the first list outside: [x for x in [x, 1]].
+            if isinstance(x, ast.Name) and (x.id in self.outer or renamed.get(x.id) != place.renamed.get(x.id)):
+                if x.id not in self.outer:
+                    old, x.id = x.id, self.fresh(x.id)
+                    self.outer[x.id] = old
+                    for known in (self.shapes, self.assigned):
+                        if old in known:
+                            known[x.id] = known[old]
+                    for known in (self.texts, self.wordy, self.paired_names):
+                        known |= {x.id} if old in known else set()
+                renamed[x.id] = place.renamed.get(self.outer[x.id], self.outer[x.id])
         within = Place(place.function, renamed, place.lists, place.values)
         outside, self.before = self.before, None
         try:
@@ -1194,8 +1214,10 @@ class Reader(Tables):
         if op not in counts:
             refuse(n, f"Unsupported list method: {op}", "UseValue" if op in ("index", "count", "copy") else
                    "ListMethod", name=op)
-        if len(args) not in counts[op]:
+        if len(args) not in counts[op] and not getattr(n, "keyed", False):
             refuse(n, f"Check the inputs for {op}", "Inputs", name=op)
+        if op == "sort" and getattr(n, "keyed", False):
+            return self.fill_ranked(name, n, place)
         if op == "sort":
             return [node("sort", name, self.descending(n))]
         if op == "reverse":
@@ -1375,7 +1397,7 @@ class Reader(Tables):
             if source:
                 name = self.register(self.answer_name(fn.name, "list"), shape)
                 return [node("copy_array", source, name), node("leave")]
-            name = self.register(self.answer_name(fn.name, "list"), shape)
+            name = self.register(self.answer_name(fn.name, "list"), shape, fn.name in self.pairing)
             return [*self.make(name, n.value, place, shape), node("leave")]
         if self.given.get(fn.name) and any(self.given[fn.name]):
             steps = [self.copy_steps(self.register(self.answer_name(fn.name, i), kind), self.table_name(v, place), kind)
@@ -1398,7 +1420,8 @@ class Reader(Tables):
                 out += self.group_forget(name, key, place)
                 continue
             if isinstance(t, ast.Subscript) and self.dict_name(t.value, place):
-                out += self.forget(self.dict_name(t.value, place), self.simple(t.slice, place))
+                out += self.forget(self.dict_name(t.value, place), self.simple(self.as_key(
+                    t.slice, self.dict_name(t.value, place), place), place))
                 continue
             if isinstance(t, ast.Subscript) and self.shape(t.value) == "table" and self.table_name(t.value, place):
                 name = self.table_name(t.value, place)
@@ -1505,11 +1528,14 @@ class Reader(Tables):
         """A value as text. A list is written with its brackets."""
         shape = self.shape(n)
         if shape == "dict":
-            return node("pairs", *self.dicts[self.held(n, place)])
+            keys, values = self.dicts[self.held(n, place)]
+            return node("pairs", keys, values, keys in self.pair_lists)
         if shape == "set":
-            return node("members", self.held(n, place))
+            name = self.held(n, place)
+            return node("members", name, name in self.pair_lists)
         if shape == "groups":
-            return node("groups", *self.groups[self.held(n, place)])
+            keys, starts, items = self.groups[self.held(n, place)]
+            return node("groups", keys, starts, items, keys in self.pair_lists)
         name = self.held(n, place) if shape in TABLES else self.named(n, place)
         return node("items", name) if name else self.expr(n, place)
 
@@ -1539,6 +1565,8 @@ class Reader(Tables):
             target = targets[0]
             if target.id == "robot" and isinstance(value, ast.Call):
                 return []       # robot = Robot(): there is always one
+            if self.same_as_copy(value, target, place):
+                value = ast.copy_location(ast.Call(ast.Name("list", ast.Load()), [value], []), value)
             shape = self.shape(value)
             self.no_mix(target, self.shape(target))
             if shape is None and self.shape(target) not in (None, "list"):
@@ -1552,8 +1580,9 @@ class Reader(Tables):
                 self.shared_row(value, target)
                 self.given_back(value, [(target, None)])
                 if self.shape(target) not in LISTS:
-                    return self.make(self.register(self.any_name(target, place) or self.name(target, place),
-                                                   self.shape(target)), value, place, self.shape(target))
+                    return self.make(self.register(
+                        self.any_name(target, place) or self.name(target, place), self.shape(target),
+                        self.key(target) in self.paired_names), value, place, self.shape(target))
                 if shape == "vector":
                     return self.fill(self.list_name(target, place), value, place)
             name = self.list_name(target, place)
@@ -1561,7 +1590,7 @@ class Reader(Tables):
                 if self.list_name(value, place):
                     refuse(n, "Copy a list with list()", "ListCopy", name=ast.unparse(value))
                 if name and isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute) and (
-                        value.func.attr in METHODS and value.func.attr != "copy"
+                        value.func.attr in METHODS and value.func.attr != "copy" and self.shape(value) is None
                         and self.list_name(value.func.value, place)):
                     refuse(n, f"{value.func.attr} changes the list itself", "ListInPlace", name=value.func.attr,
                            list=ast.unparse(value.func.value))
@@ -1594,7 +1623,7 @@ class Reader(Tables):
         name = self.dict_name(target.value, place)
         if name:
             v = self.simple(self.plain_value(target, value), place)
-            return [self.put(name, self.simple(target.slice, place), v)]
+            return [self.put(name, self.simple(self.as_key(target.slice, name, place), place), v)]
         steps = self.group_store(target, value, place)
         if steps is not None:
             return steps
@@ -1655,7 +1684,8 @@ class Reader(Tables):
             a, b = (self.once(self.expr(v, place), "number") for v in value.args)
             a, b = (node("variable", self.keep(v)) if isinstance(v, dict) else v for v in (a, b))
             values = [node("math", "floor", node("divide", a, b)), node("mod", a, b)]
-        elif self.list_name(value, place) or getattr(value, "row", False) or attribute(value, "split"):
+        elif self.list_name(value, place) or getattr(value, "row", False) or attribute(value, "split") or (
+                attribute(value, "pop") or getattr(value, "keyed", False)) and self.shape(value) == "list":
             source = self.named(value, place)
             values = [node("item", i, source) for i in range(1, len(names) + 1)]
         else:
@@ -1687,6 +1717,8 @@ class Reader(Tables):
         if isinstance(inner, ast.Name) and self.shape(inner) in (*TABLES, "groups") and self.touches(
                 n.value, self.key(inner)):
             self.store_first()      # m[0][1] += m.pop()[0]
+        if shape in ARRAYS and not isinstance(target, ast.Name):
+            refuse(n, "Change one item of the list", "ListUse", name=ast.unparse(target))      # M[0] += 1
         if shape in ARRAYS:
             old = ast.copy_location(ast.Name(target.id, ast.Load()), n)
             value = ast.copy_location(ast.BinOp(old, n.op, n.value), n)
@@ -1728,7 +1760,7 @@ class Reader(Tables):
             return self.group_store(target, ast.copy_location(ast.BinOp(old, n.op, n.value), n), place)
         if isinstance(target, ast.Subscript) and self.dict_name(target.value, place):
             name = self.dict_name(target.value, place)
-            key = self.simple(target.slice, place)
+            key = self.simple(self.as_key(target.slice, name, place), place)
             keys, values = self.dicts[name]
             where = node("variable", self.keep(node("find", key, keys)))
             return [node("replace", where, values, self.updated(n, node("item", where, values), place))]
@@ -1808,12 +1840,18 @@ class Reader(Tables):
             source = source.args[0]
         if attribute(source, "items") and self.shape(source.func.value) == "dict" and not source.args and isinstance(
                 target, ast.Tuple) and len(target.elts) == 2 and not backwards and number is None:
-            held = self.dicts[self.held(source.func.value, place)]
-            return self.side_by_side(target.elts, [(name, "list") for name in held], n, place, read)
+            keys, values = self.dicts[self.held(source.func.value, place)]
+            return self.side_by_side(target.elts, [(keys, "pairs" if keys in self.pair_lists else "list"),
+                                                   (values, "list")], n, place, read)
         if attribute(source, "items", "values") and self.shape(
                 source.func.value) == "groups" and not source.args and not backwards and number is None:
             targets = [None, target] if source.func.attr == "values" else getattr(target, "elts", ())
             return self.group_loop(n, targets, self.held(source.func.value, place), place, read)
+        if number is None or isinstance(number, ast.Name):
+            if getattr(source, "entries", None) and isinstance(target, ast.Tuple) and len(target.elts) == 2:
+                return self.sorted_entries(n, target, source, number, start, backwards, place, read)
+            if self.is_codes(source):
+                return self.each_pair(n, target, self.codes(source, place), number, start, backwards, place, read)
         if self.shape(source) in TABLES and (number is None or isinstance(number, ast.Name)):
             return self.each_row(n, target, source, number, start, backwards, place, read)
         if not isinstance(target, ast.Name) or number is not None and not isinstance(number, ast.Name):
@@ -1888,7 +1926,8 @@ class Reader(Tables):
         for name, _ in lists[1:] if not same else ():
             times = node("least", times, node("size", name))
         take = [step for t, (name, shape) in zip(targets, lists) for step in (
-            self.take_row(t, node("variable", at), name, place) if shape in TABLES else [
+            self.take_row(t, node("variable", at), name, place) if shape in TABLES else self.take_pair(
+                t, node("item", node("variable", at), name), place) if shape == "pairs" else [
                 node("set", self.single(t, place), node("item", node("variable", at), name))])]
         return [node("set", at, 0), node("repeat", times, body=[node("change", at, 1), *take, *read()])]
 
@@ -2164,7 +2203,8 @@ class Reader(Tables):
             return self.formatted(n, place)
         if isinstance(n, ast.Subscript):
             if self.dict_name(n.value, place):
-                return self.look(self.dict_name(n.value, place), self.once(self.expr(n.slice, place), "key"))
+                name = self.dict_name(n.value, place)
+                return self.look(name, self.once(self.as_key(n.slice, name, place), "key"))
             if isinstance(n.value, ast.Attribute) and n.value.attr == "shape" and self.shape(n.value.value) in ARRAYS:
                 return self.length_along(n, place)
             cell = self.cell(n, place)
@@ -2263,6 +2303,10 @@ class Reader(Tables):
             return node("not", out) if op is ast.NotIn else out
         if "set" in (self.shape(left), self.shape(right)):
             return self.compared_sets(op, left, right, n, place)
+        if op in (ast.Eq, ast.NotEq) and self.shape(left) == self.shape(right) == "list" and not any(isinstance(
+                x, ast.List) and not x.elts for x in (left, right)):
+            out = self.same_lists(left, right, place)
+            return out if op is ast.Eq else node("not", out)
         for a, b in ((left, right), (right, left)):
             if isinstance(b, ast.Constant) and b.value is None:
                 if op not in (ast.Is, ast.IsNot, ast.Eq, ast.NotEq):
@@ -2315,6 +2359,15 @@ class Reader(Tables):
         return value if isinstance(value, str) else None
 
     def member(self, left, right, place, n):
+        if self.shape(left) == "list":
+            pairs = self.codes(right, place) if self.is_codes(right) or self.shape(right) in ("set", "dict", "groups") else None
+            if pairs:
+                return node("contains", self.as_key(left, pairs, place), pairs)
+            if self.shape(right) == "table":
+                return self.row_in(left, right, place)
+            refuse(n, "Keep pairs and single values apart", "PairMixed", name=ast.unparse(left)[:40])
+        elif self.is_codes(right):
+            refuse(n, "Keep pairs and single values apart", "PairMixed", name=ast.unparse(left)[:40])
         name = self.list_name(right, place)
         value = self.expr(left, place)
         words = self.known(right, right, ast.List)
@@ -2365,7 +2418,7 @@ class Reader(Tables):
                 self.store_first()
             return self.any_of([node("equal", value, self.expr(x, place)) for x in right.elts])
         if self.is_text(right):
-            refuse(n, "The EV3 cannot take text apart", "TextPart")
+            return node("inside", value, self.expr(right, place))
         refuse(n, "Use in with a list", "ListUse", name="in")
 
     @staticmethod
@@ -2512,7 +2565,9 @@ class Reader(Tables):
                 refuse(n, f"Check the inputs for {name}", "Inputs", name=name)
             return self.some(n, place)
         if getattr(n, "keyed", False):
-            return self.best(n, place)
+            return node("item", 1, self.best(n, place))
+        if name in ("sum", "min", "max") and first is not None and self.gives_pairs(first):
+            refuse(n, f"Give {name} one row", "ListUse", name=name)
         if name in ("len", "sum", "min", "max") and len(args) == 1 and self.shape(first) == "set" and not n.keywords:
             source = self.held(first, place)
         if name == "len" and len(args) == 1 and not n.keywords:
@@ -2579,9 +2634,11 @@ class Reader(Tables):
             sure = isinstance(value, bool) or isinstance(value, dict) and OPERATIONS[value["op"]]["kind"] == "bool"
             return value if sure else node("not", node("not", value))
         values = self.arguments(n, place, *((2, 3) if name == "pow" else (1,)))
-        if name in ("int", "float", "abs") and self.is_text(first) and not isinstance(first, ast.Constant):
-            refuse(n, "Text cannot become a number on the EV3", "ConvertText")
         value = values[0]
+        if name in ("int", "float", "abs") and self.is_text(first) and isinstance(value, dict):
+            if name == "abs":
+                refuse(n, "Turn the text into a number with int() first", "ConvertText")
+            return node("to_number", value, name)
         if name == "pow":
             return self.power(*values) if len(values) == 2 else node("power_mod", *values)
         if name == "abs":
