@@ -44,6 +44,7 @@ class Result(IntEnum):
     NO_SPACE = 22
     RECORD_EXISTS = 23
     EVENT_FULL = 24
+    SHAPE = 25
 
     def valid_port(self, port: int) -> bool:
         """Device faults name a port. All other results carry zero."""
@@ -71,6 +72,7 @@ class Result(IntEnum):
             Result.ITEM: "No such list item",
             Result.FULL: "List is full",
             Result.NO_SPACE: "Low storage",
+            Result.SHAPE: "Sizes do not fit",
             Result.EVENT_FULL: "Marker buffer full",
             Result.RECORD_EXISTS: "Run already saved",
             Result.MATH: "Arithmetic error",

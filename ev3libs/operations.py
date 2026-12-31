@@ -197,7 +197,33 @@ PYTHON_OPERATIONS = {op: dict(kind=kind, args=args) for op, kind, args in (
     ("find", "value", dict(value=1, name="@scores")),
     ("occurs", "value", dict(value=1, name="@scores")),
     ("sort", "action", dict(name="@scores", descending=False)),
+    ("atan2", "value", dict(y=1, x=1)),                 # in degrees, as robot.math("atan", x)
+    # A table keeps its rows one after the other. Every row has as many items as the first.
+    ("cell", "value", dict(row=1, column=1, name="@table")),
+    ("columns", "value", dict(row=1, name="@table")),
+    ("put", "action", dict(row=1, column=1, name="@table", value=5)),
+    ("row", "action", dict(row=1, name="@table", to="@scores")),
+    ("set_row", "action", dict(row=1, name="@table", source="@scores")),
+    ("add_row", "action", dict(source="@scores", name="@table")),
+    ("delete_row", "action", dict(row=1, name="@table")),
+    ("pairs", "value", dict(name="@scores", values="@scores")),
+    # Arrays are tables, or lists for vectors. The result goes to the last name.
+    ("combine", "action", dict(operation="plus minus multiply divide".split(), a="@array", b="@array", to="@array")),
+    ("spread", "action", dict(operation="plus minus multiply divide power from into".split(), a="@array", value=2,
+                              to="@array")),
+    ("copy_array", "action", dict(a="@array", to="@array")),
+    ("matmul", "action", dict(a="@array", b="@array", to="@array")),
+    ("dot", "value", dict(a="@array", b="@array")),
+    ("transpose", "action", dict(a="@table", to="@table")),
+    ("full", "action", dict(value=0, rows=2, columns=2, to="@table")),
+    ("identity", "action", dict(size=2, to="@table")),
+    ("solve", "action", dict(a="@table", b="@array", work="@table", to="@array")),
 )}
+STORED = ("@scores", "@table", "@array")        # inputs that name a list, a table or either
+TABLE_STEPS = {op for op, spec in PYTHON_OPERATIONS.items() if spec["kind"] == "action"
+               and any(v in ("@table", "@array") for v in spec["args"].values() if isinstance(v, str))}
+ONLY_READ = {op: ("source",) if op in ("add_row", "set_row") else ("name",) if op == "row" else ("a", "b")
+             for op in TABLE_STEPS}             # inputs that a step leaves as they are
 OPERATIONS = {**ROBOT_CALLS, **PYTHON_OPERATIONS}
 
 
