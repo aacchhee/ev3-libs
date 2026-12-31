@@ -768,9 +768,6 @@ ListUse
 s = {1, 2}
 robot.write({3} == s * s)
 ---
-SetItem
-s = {(1, 2), (3, 4)}
----
 SetMethod
 s = {1, 2}
 s = set(s[0:1])
@@ -823,27 +820,12 @@ Inputs
 from collections import deque
 q = deque([1], maxlen=3)
 ---
-SortKey
-a = sorted([3, 1], key=abs)
----
-SortKey
-a = [3, 1]
-a.sort(key=lambda x: -x)
----
 KeyInput
 a = [3, 1]
 b = min(a, key=lambda x, y: x)
 ---
 Absent
 f = lambda x: x + 1
----
-KeyRow
-m = [[1, 2], [3, 4]]
-r = min(m, key=lambda r: r[1])
----
-OneName
-d = {1: 2}
-k, v = min(d.items(), key=lambda p: p[1])
 ---
 NoneValue
 x = None + 1
@@ -861,10 +843,6 @@ robot.write(s[::-1])
 TextMethod
 s = "abc"
 robot.write(s.upper())
----
-TextPart
-s = "abc"
-robot.write("a" in s)
 ---
 ListUse
 s = "abc"
@@ -912,7 +890,7 @@ s = {1, 2}
 for x in s:
     s.add(x + 1)
 ---
-SetItem
+PairMixed
 s = {1, [2]}
 ---
 ListUse
@@ -1014,11 +992,11 @@ PARTS = {
 }
 
 
-def grown(chance, name, deep=2):
+def grown(chance, name, deep=2, parts=PARTS):
     """One of the parts above, with other parts in its gaps."""
-    found = chance.choice(PARTS[name][:None if deep else 2])
-    while "<" in found and (gap := next((x for x in PARTS if f"<{x}>" in found), None)):
-        part = grown(chance, gap, deep if name in ("block", "line") else deep - 1 if deep else 0)
+    found = chance.choice(parts[name][:None if deep else 2])
+    while "<" in found and (gap := next((x for x in parts if f"<{x}>" in found), None)):
+        part = grown(chance, gap, deep if name in ("block", "line") else deep - 1 if deep else 0, parts)
         if gap == "line":
             part = part.replace("\n", "\n    ")
         found = found.replace(f"<{gap}>", part, 1)

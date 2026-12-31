@@ -1,6 +1,7 @@
 """Letters of a text, whole numbers and None in stock EV3 bytecode, for native.Compiler."""
 
 import math
+import re
 
 import ev3_dc as ev
 
@@ -16,6 +17,11 @@ WHOLE = {"and": ev.opAnd32, "or": ev.opOr32, "xor": ev.opXor32}
 NAN = real(math.nan)
 
 
+PAIR = 4096                 # a pair of whole numbers is a * PAIR + b, which a DATAF keeps exactly
+LARGEST_IN_PAIR = PAIR // 2 - 1
+BETWEEN = "\1"              # stands between the two texts of a pair
+
+
 def quoted(text):
     return b"\x80" + text.encode("ascii") + b"\0"
 
@@ -28,6 +34,37 @@ def power_mod(a, b, n):
         return pow(a, b, n)
     except ValueError:
         raise ValueError("This power has no answer") from None
+
+
+def pair(a, b):
+    """One value for two, as in a set of pairs."""
+    if isinstance(a, str) != isinstance(b, str):
+        raise ValueError("Use two numbers or two texts in a pair")
+    if isinstance(a, str):
+        if len(a) + len(b) >= TEXT_LIMIT:
+            raise ValueError("The two texts of a pair are too long")
+        return a + BETWEEN + b
+    for x in (a, b):
+        if x is None or x != int(x) or abs(x) > LARGEST_IN_PAIR:
+            raise ValueError(f"Use whole numbers from -{LARGEST_IN_PAIR} to {LARGEST_IN_PAIR} in a pair")
+    return int(a) * PAIR + int(b)
+
+
+def unpair(value):
+    """The two values of a pair."""
+    if isinstance(value, str):
+        return tuple(value.split(BETWEEN))
+    a = (int(value) + PAIR // 2) // PAIR
+    return a, int(value) - a * PAIR
+
+
+def to_number(text, kind):
+    """int(text) or float(text) for digits with a sign and, for float, a point."""
+    found = re.fullmatch(r"\s*([+-]?)(\d+)\s*" if kind == "int" else r"\s*([+-]?)(\d+\.?\d*|\.\d+)\s*", text, re.ASCII)
+    if not found:
+        raise ValueError(f"The text '{text}' is not a number")
+    value = (int if kind == "int" else float)(found[2])
+    return -value if found[1] == "-" else value
 
 
 class Words:
@@ -91,6 +128,158 @@ class Words:
 
         self.each(last, one, first)
         return out
+
+    def is_part(self, a, env, yes, no):
+        """Does one text stand somewhere in another?"""
+        t = self.t
+        with self.scratch():
+            part, whole = self.in_memory(a[0], env), self.in_memory(a[1], env)
+            long, last = self.length_of(part), t.take(4)
+            t.emit(ev.opSub32, self.length_of(whole), long, last)
+            first, i, at = self.place_of(0), t.take(4), t.take(4)
+            search, compare, following, missing = (self.label() for _ in range(4))
+            t.label(search)
+            self.jump(ev.opJr_Gt32, missing, first, last)
+            t.emit(ev.opMove32_32, 0, i)
+            t.label(compare)
+            self.jump(ev.opJr_Gteq32, yes, i, long)
+            t.emit(ev.opAdd32, first, i, at)
+            with self.scratch():
+                self.jump(ev.opJr_Neq32, following, self.character(part, i), self.character(whole, at))
+            t.emit(ev.opAdd32, i, 1, i)
+            self.goto(compare)
+            t.label(following)
+            t.emit(ev.opAdd32, first, 1, first)
+            self.goto(search)
+            t.label(missing)
+        self.goto(no)
+
+    def to_number(self, a, env):
+        """int(text) or float(text), letter by letter. The firmware's own step takes 0 for a wrong text."""
+        t, bad, out = self.t, self.fault(Result.CONVERT), self.number_slot(0)
+        with self.scratch():
+            text = self.in_memory(a[0], env)
+            end, at = self.length_of(text), self.place_of(0)
+            factor, scale, digit = self.number_slot(1), self.number_slot(1), self.number_slot()
+            digits, pointed, code, before = self.place_of(0), self.place_of(0), t.take(4), t.take(4)
+            left, right, sign, plus, again, number, done = (self.label() for _ in range(7))
+
+            def read(position):
+                with self.scratch():
+                    t.emit(ev.opMove32_32, self.character(text, position), code)
+
+            t.label(left)
+            self.jump(ev.opJr_Gteq32, bad, at, end)
+            read(at)
+            self.jump(ev.opJr_Gt32, right, code, 32)
+            t.emit(ev.opAdd32, at, 1, at)
+            self.goto(left)
+            t.label(right)
+            t.emit(ev.opSub32, end, 1, before)
+            read(before)
+            self.jump(ev.opJr_Gt32, sign, code, 32)
+            t.emit(ev.opMove32_32, before, end)
+            self.goto(right)
+            t.label(sign)
+            read(at)
+            self.jump(ev.opJr_Eq32, plus, code, ord("+"))
+            self.jump(ev.opJr_Neq32, again, code, ord("-"))
+            t.emit(ev.opMoveF_F, real(-1), factor)
+            t.label(plus)
+            t.emit(ev.opAdd32, at, 1, at)
+            t.label(again)
+            self.jump(ev.opJr_Gteq32, done, at, end)
+            read(at)
+            t.emit(ev.opAdd32, at, 1, at)
+            if a[1] == "float":
+                self.jump(ev.opJr_Neq32, number, code, ord("."))
+                self.jump(ev.opJr_Neq32, bad, pointed, 0)
+                t.emit(ev.opMove32_32, 1, pointed)
+                self.goto(again)
+                t.label(number)
+            t.emit(ev.opSub32, code, ord("0"), code)
+            self.jump(ev.opJr_Lt32, bad, code, 0)
+            self.jump(ev.opJr_Gt32, bad, code, 9)
+            t.emit(ev.opAdd32, digits, 1, digits)
+            t.emit(ev.opMove32_F, code, digit)
+            t.emit(ev.opMulF, out, real(10), out)
+            t.emit(ev.opAddF, out, digit, out)
+            if a[1] == "float":
+                self.jump(ev.opJr_Eq32, again, pointed, 0)
+                t.emit(ev.opMulF, scale, real(10), scale)
+            self.goto(again)
+            t.label(done)
+            self.jump(ev.opJr_Eq32, bad, digits, 0)
+            t.emit(ev.opDivF, out, scale, out)
+            t.emit(ev.opMulF, out, factor, out)
+        return out
+
+    # Pairs
+
+    def make_pair(self, a, b):
+        """One value for two values, which are both numbers or both texts."""
+        t = self.t
+        if not isinstance(a, bytes) and not isinstance(b, bytes):
+            try:
+                return float(pair(a, b))
+            except ValueError:
+                a = self.number_slot(a)
+        out, near = self.number_slot(), self.number_slot()
+        for x in (a, b):
+            t.emit(ev.opMath, ev.FLOOR, real(x), near)
+            self.jump(ev.opJr_NeqF, self.fault(Result.VALUE), near, real(x))
+            t.emit(ev.opMath, ev.ABS, near, near)
+            self.jump(ev.opJr_GtF, self.fault(Result.VALUE), near, real(LARGEST_IN_PAIR))
+        t.emit(ev.opMulF, real(a), real(PAIR), out)
+        t.emit(ev.opAddF, out, real(b), out)
+        return out
+
+    def part_of_pair(self, part, value):
+        t, out = self.t, self.number_slot()
+        t.emit(ev.opAddF, real(value), real(PAIR / 2), out)
+        t.emit(ev.opDivF, out, real(PAIR), out)
+        t.emit(ev.opMath, ev.FLOOR, out, out)
+        if part == 2:
+            t.emit(ev.opMulF, out, real(PAIR), out)
+            t.emit(ev.opSubF, real(value), out, out)
+        return out
+
+    def make_pair_text(self, a, b):
+        t = self.t
+        out, all_of_it, size = t.take(4, WORDS * 2), t.take(4, WORDS * 2), t.take(4)
+        t.emit(ev.opAdd32, self.length_of(a), self.length_of(b), size)
+        self.jump(ev.opJr_Gteq32, self.fault(Result.VALUE), size, TEXT_LIMIT)
+        t.emit(ev.opStrings, ev.ADD, a, quoted(BETWEEN), all_of_it)
+        t.emit(ev.opStrings, ev.ADD, all_of_it, b, out)
+        return out
+
+    def part_of_pair_text(self, part, value):
+        t, out, both, at, end = self.t, *(self.t.take(4, WORDS) for _ in range(2)), self.place_of(0), self.t.take(4)
+        t.emit(ev.opStrings, ev.DUPLICATE, quoted(""), out)
+        t.emit(ev.opMove32_32, self.length_of(value), end)
+        again, following, mark, done = (self.label() for _ in range(4))
+        found = self.place_of(1)
+        t.label(again)
+        self.jump(ev.opJr_Gteq32, done, at, end)
+        with self.scratch():
+            letter = self.character(value, at)
+            self.jump(ev.opJr_Eq32, mark, letter, ord(BETWEEN))
+            self.jump(ev.opJr_Neq32, following, found, part)
+            t.emit(ev.opStrings, ev.ADD, out, letter, both)
+            t.emit(ev.opStrings, ev.DUPLICATE, both, out)
+            self.goto(following)
+        t.label(mark)
+        t.emit(ev.opAdd32, found, 1, found)
+        t.label(following)
+        t.emit(ev.opAdd32, at, 1, at)
+        self.goto(again)
+        t.label(done)
+        return out
+
+    def two_of(self, name):
+        """The two items of a list that holds a pair."""
+        self.jump(ev.opJr_Neq32, self.fault(Result.SHAPE), self.lists[name][2], 2)
+        return self.load(name, 0), self.load(name, 1)
 
     # Whole numbers
 

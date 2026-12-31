@@ -17,7 +17,7 @@ COMPARING = {"issubset": ast.LtE, "issuperset": ast.GtE, "isdisjoint": None}
 ROW_METHODS = ("append", "clear", "extend", "insert", "pop", "remove", "reverse", "sort")
 WHOLE = {ast.BitAnd: "and", ast.BitOr: "or", ast.BitXor: "xor"}
 # These steps can fail, so they must not run where Python skips them.
-RISKY = {"find", "divide", "mod", "letter", "power", "math", "random", "lowest", "highest", "power_mod", "cell",
+RISKY = {"find", "to_number", "divide", "mod", "letter", "power", "math", "random", "lowest", "highest", "power_mod", "cell",
          "columns", "dot"}
 
 
@@ -197,33 +197,6 @@ class Sets:
         self.prepare(node("set", flag, 0), *self.comprehension(None, first, place, one, flag))
         return node("equal", node("variable", flag), 0 if every else 1)
 
-    def best(self, n, place):
-        """min(names, key=…): the first item with the smallest key."""
-        first, name = n.args[0], n.func.id
-        g = first.generators[0]
-        if self.shape(g.iter) in ("table", "matrix") or not isinstance(g.target, ast.Name) or not self.goes_through(
-                g.iter):
-            refuse(n, "Go through the numbers of the rows", "KeyRow", name=name)
-        found, lowest = self.fresh("best"), self.fresh("best_key")
-        self.lists.add(found)
-
-        def one(within):
-            key = self.simple(first.elt, within)
-            better = node("or", node("equal", node("size", found), 0), node(
-                "less" if name == "min" else "greater", key, node("variable", lowest)))
-            return [node("if", better, body=[node("set", lowest, key), node("delete_all", found), node(
-                "append", node("variable", self.name(g.target, within)), found)])]
-
-        self.prepare(node("delete_all", found), *self.comprehension(None, first, place, one))
-        return node("item", 1, found)
-
-    @staticmethod
-    def goes_through(source):
-        """d.items(), zip() and enumerate() give pairs, not single values."""
-        f = getattr(source, "func", None)
-        return not (isinstance(f, ast.Attribute) and f.attr == "items" or isinstance(f, ast.Name) and f.id in (
-            "zip", "enumerate"))
-
     def whole_numbers(self, n, place):
         """a & b, a | b, a ^ b, a << b and a >> b"""
         op = type(n.op)
@@ -260,16 +233,15 @@ class Sets:
         self.parts[id(there)] = there, None         # looks at the set that the line changes
         return node("if", node("not", there), body=[node("append", value, name)])
 
-    def set_item(self, n, place):
-        if self.shape(n) is not None:
-            refuse(n, "Put numbers or text in the set", "SetItem")
-        return self.simple(n, place)
+    def set_item(self, name, n, place):
+        return self.simple(self.as_key(n, name, place), place)
 
     def through(self, name, step):
-        """Run some steps for each item of a list."""
+        """Run one or more steps for each item of a list."""
         at = self.fresh("item_number")
+        steps = step(node("item", node("variable", at), name))
         return [node("set", at, 0), node("repeat", node("size", name), body=[
-            node("change", at, 1), step(node("item", node("variable", at), name))])]
+            node("change", at, 1), *(steps if isinstance(steps, list) else [steps])])]
 
     def fill_set(self, name, n, place, clear=True):
         if clear and self.uses(n, name, place):
@@ -284,15 +256,14 @@ class Sets:
             other = self.held(n, place)     # finish the other set first
             return self.through(other, lambda x: self.put_in(name, x))
         if isinstance(n, ast.Set) or not clear and isinstance(n, (ast.List, ast.Tuple)):
-            fixed = [x.value for x in n.elts if isinstance(x, ast.Constant)]
-            if clear and len(fixed) == len(n.elts) == len(set(fixed)):
-                return out + [node("append", self.expr(x, place), name) for x in n.elts]
+            if clear and self.all_different(n.elts):
+                return out + [node("append", self.as_key(x, name, place), name) for x in n.elts]
             for x in n.elts:
-                out += [*self.taken(lambda x=x: [self.put_in(name, self.set_item(x, place))])]
+                out += [*self.taken(lambda x=x: [self.put_in(name, self.set_item(name, x, place))])]
             return out
         if isinstance(n, (ast.SetComp, ast.GeneratorExp)):
             return out + self.comprehension(name, n, place, lambda within: [self.put_in(
-                name, self.set_item(n.elt, within))])
+                name, self.set_item(name, n.elt, within))])
         if isinstance(n, ast.BinOp):
             if type(n.op) not in SET_OPERATORS:
                 refuse(n, "Join sets with | & - or ^", "ListUse", name=ast.unparse(n)[:40])
@@ -312,7 +283,7 @@ class Sets:
                 return out + (self.members(name, n.args[0], place) if n.args else [])
         if isinstance(n, ast.Subscript) and self.shape(n.value) == "set":
             refuse(n, "A set has no order", "SetMethod", name="[ ]")
-        if self.shape(n) == "list" or self.is_text(n):
+        if self.shape(n) in ("list", "table") or self.is_text(n):
             return out + self.members(name, n, place)
         refuse(n, "Write the set with { }", "SetMake", name=ast.unparse(n)[:40])
 
@@ -326,8 +297,12 @@ class Sets:
 
     def members(self, name, source, place):
         """Put everything that a loop can go through in a set."""
-        if self.shape(source) in ("table", "matrix"):
+        pairs = name in self.pair_lists
+        if self.shape(source) == "matrix" or pairs != self.gives_pairs(source) and not (
+                self.shape(source) == "list" and isinstance(source, (ast.List, ast.Tuple)) and not source.elts):
             refuse(source, "Put numbers or text in the set", "SetItem")
+        if self.is_codes(source):
+            return self.through(self.codes(source, place), lambda x: self.put_in(name, x))
         if isinstance(source, ast.Call) and isinstance(source.func, ast.Attribute) and source.func.attr == "values" and (
                 self.shape(source.func.value) == "groups"):
             refuse(source, "Put numbers or text in the set", "SetItem")
@@ -336,6 +311,9 @@ class Sets:
         item = self.fresh("item")
         loop = ast.For(ast.Name(item, ast.Store()), source, [], [])
         ast.fix_missing_locations(ast.copy_location(loop, source))
+        if pairs:
+            kept = node("variable", self.fresh("pair"))
+            return self.each(loop, place, [node("set", kept["args"][0], node("pair_of", item)), self.put_in(name, kept)])
         return self.each(loop, place, [self.put_in(name, node("variable", item))])
 
     def a_set(self, n, place):
@@ -347,6 +325,9 @@ class Sets:
     def as_set(self, n, place, any_list):
         """The name of a set, or of a list for s.union(numbers)."""
         shape = self.shape(n)
+        if shape == "table" and any_list:
+            call = ast.Call(ast.Name("set", ast.Load()), [n], [])
+            return self.held(ast.fix_missing_locations(ast.copy_location(call, n)), place)
         if shape != "set" and not (any_list and (shape == "list" or self.list_name(n, place))):
             refuse(n, "Use two sets", "SetTogether", name=ast.unparse(n)[:40])
         return self.held(n, place)
@@ -379,9 +360,9 @@ class Sets:
             if op == "clear" and not args:
                 return [node("delete_all", name)]
             if op == "add" and len(args) == 1:
-                return [self.put_in(name, self.set_item(args[0], place))]
+                return [self.put_in(name, self.set_item(name, args[0], place))]
             if op in ("remove", "discard") and len(args) == 1:
-                value = self.set_item(args[0], place)
+                value = self.set_item(name, args[0], place)
                 step = node("delete", node("find", value, name), name)
                 return [step if op == "remove" else node("if", node("contains", value, name), body=[step])]
             if op == "pop" and not args:
@@ -460,7 +441,7 @@ class Sets:
     def group_size(self, n, place):
         """len(g[key])"""
         name, key = self.group_row(n, place)
-        _, first, end = self.group_at(name, self.expr(key, place))
+        _, first, end = self.group_at(name, self.as_key(key, name, place))
         return node("minus", end, first)
 
     def group_copy(self, to, name, at):
@@ -509,8 +490,7 @@ class Sets:
         if isinstance(n, ast.Dict):
             if None in n.keys:
                 refuse(n, "Use dictionary items", "Absent", name="**")
-            fixed = [k.value for k in n.keys if isinstance(k, ast.Constant)]
-            new = clear and len(fixed) == len(n.keys) == len(set(fixed))
+            new = clear and self.all_different(n.keys)
             for k, v in zip(n.keys, n.values):
                 out += self.taken(lambda k=k, v=v: self.group_entry(name, k, v, place, new))
             return out
@@ -536,7 +516,7 @@ class Sets:
         shape = self.shape(value)
         if shape != "list":
             refuse(value, "Put lists or single values in the dictionary, not both", "DictValue")
-        key = self.simple(key, place)
+        key = self.simple(self.as_key(key, name, place), place)
         self.own_row(value)
         keys, starts, items = self.groups[name]
         if new and isinstance(value, ast.List):
@@ -557,7 +537,7 @@ class Sets:
         name, key = row
         if op not in ROW_METHODS:
             refuse(n, f"Unsupported list method: {op}", "ListMethod", name=op)
-        key = self.simple(key, place)
+        key = self.simple(self.as_key(key, name, place), place)
         _, _, items = self.groups[name]
         if op == "append" and len(args) == 1 and not n.keywords:
             if self.shape(args[0]) is not None:
@@ -567,7 +547,8 @@ class Sets:
             return [node("insert", value, end, items), *self.moved(name, at, 1)]
         if op == "extend" and len(args) == 1 and self.shape(args[0]) not in ("list", "set"):
             refuse(n, "Use a list", "ListUse", name="extend")
-        if any(self.shape(x) is not None for x in args) and op != "extend":
+        if any(self.shape(x) is not None for x in args) and op != "extend" and not getattr(
+                n, "keyed", False):
             refuse(n, "Put numbers or text in the list", "ListNested")
         kept = self.fresh("list")
         self.lists.add(kept)
@@ -576,12 +557,13 @@ class Sets:
         same = ast.copy_location(ast.Name(kept, ast.Load()), n)
         call = ast.copy_location(ast.Call(ast.copy_location(ast.Attribute(same, op, ast.Load()), n), args,
                                           n.keywords), n)
+        call.keyed = getattr(n, "keyed", False)
         return [*self.method(call, place, target), *self.group_put(name, key, kept)]
 
     def group_forget(self, name, key, place):
         """del g[key]"""
         keys, starts, items = self.groups[name]
-        at, first, end = self.group_at(name, self.expr(key, place))
+        at, first, end = self.group_at(name, self.as_key(key, name, place))
         old, to = self.fresh("old_size"), self.fresh("item_number")
         return [node("set", old, node("minus", end, first)), node("set", to, first), node(
             "repeat", node("variable", old), body=[node("delete", node("variable", to), items)]),
@@ -597,12 +579,12 @@ class Sets:
             self.own_row(value)
             # Python works out the list first.
             source = self.named(value, place)
-            return self.group_put(row[0], self.simple(row[1], place), source)
+            return self.group_put(row[0], self.simple(self.as_key(row[1], row[0], place), place), source)
         inner = self.group_row(target.value, place)
         if inner is None:
             return None
         value = self.simple(value, place)
-        at, first, end = self.group_at(inner[0], self.simple(inner[1], place))
+        at, first, end = self.group_at(inner[0], self.simple(self.as_key(inner[1], inner[0], place), place))
         where = self.simple(self.item_number(target.slice, None, place, node("minus", end, first)), place)
         inside = node("and", node("greater", where, 0), node("not", node("greater", where, node("minus", end, first))))
         return [node("replace", node("choose", inside, node("plus", node("minus", first, 1), where), 0),
@@ -610,7 +592,8 @@ class Sets:
 
     def group_loop(self, n, targets, name, place, read):
         """for key, row in g.items(), and for row in g.values()"""
-        if len(targets) != 2 or not all(t is None or isinstance(t, ast.Name) for t in targets):
+        if len(targets) != 2 or not isinstance(targets[1], ast.Name) or not (targets[0] is None or isinstance(
+                targets[0], ast.Name) or self.groups[name][0] in self.pair_lists):
             refuse(n, "Use one name for the item", "For")
         if n is self.now and self.differs(self.key(targets[1]), self.key(n.iter.func.value) if isinstance(
                 n.iter.func.value, ast.Name) else None, n, n.body):
@@ -618,6 +601,5 @@ class Sets:
         keys, at = self.groups[name][0], self.fresh("key_number")
         here, to = node("variable", at), self.register(self.name(targets[1], place), "list")
         return [node("set", at, 0), node("repeat", node("size", keys), body=[
-            node("change", at, 1), *([node("set", self.single(targets[0], place), node(
-                "item", here, keys))] if targets[0] else []),
+            node("change", at, 1), *(self.take_key(targets[0], node("item", here, keys), keys, place) if targets[0] else []),
             *self.group_copy(to, name, here), *read()])]

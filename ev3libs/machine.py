@@ -9,7 +9,7 @@ from .operations import HELD, MAX_MARK, NUMBERS, OPERATIONS, TABLE_STEPS, wheel_
 from .language import event_initializers, every, parameters, validate
 from .loops import CALCULATES, pace
 from .wording import TEXT_LIMIT, ascii_text, number_text
-from .words import power_mod
+from .words import pair, power_mod, to_number, unpair
 
 BUTTONS, COLORS = NUMBERS["button"], NUMBERS["color"]
 COMPARE = {"<": operator.lt, ">": operator.gt, "=": operator.eq,
@@ -63,7 +63,14 @@ def spelled(items):
     return ("[" + ", ".join(map(piece, items)) + "]")[:TEXT_LIMIT]
 
 
+def parted(items, pairs):
+    """The keys of a dictionary as Python knows them."""
+    return list(map(unpair, items)) if pairs else items
+
+
 def piece(x):
+    if isinstance(x, tuple):
+        return "(" + ", ".join(map(piece, x)) + ")"
     return spelled(x) if isinstance(x, list) else f"'{text(x)}'" if isinstance(x, str) else text(x)
 
 
@@ -436,11 +443,23 @@ class Machine:
             if op == "part":
                 return words[max(where[0], 1) - 1:max(where[1], 0)]
             return words[self.position(where[0], len(words)) - 1]
+        if op in ("to_number", "inside"):
+            if not all(isinstance(x, str) for x in a):
+                raise ValueError("Use text here, not a number")
+            return text(a[0]) in text(a[1]) if op == "inside" else number(to_number(text(a[0]), a[1]))
         if op == "members":
-            items = self.lists.get(a[0], [])
+            items = parted(self.lists.get(a[0], []), a[1])
             return ("{" + ", ".join(map(piece, items)) + "}")[:TEXT_LIMIT] if items else "set()"
+        if op in ("pair", "pair_of"):
+            values = a if op == "pair" else self.lists.get(a[0], [])
+            if len(values) != 2:
+                raise ValueError("A pair has two values")
+            return pair(*(text(x) if isinstance(x, str) else x for x in values))
+        if op == "unpair":
+            return unpair(a[1])[a[0] - 1]
         if op == "groups":
-            keys, starts, items = (self.lists.get(name, []) for name in a)
+            keys, starts, items = (self.lists.get(name, []) for name in a[:3])
+            keys = parted(keys, a[3])
             lists = (items[first - 1:last - 1] for first, last in zip(starts, [*starts[1:], len(items) + 1]))
             return ("{" + ", ".join(f"{piece(key)}: {spelled(x)}" for key, x in zip(keys, lists)) + "}")[:TEXT_LIMIT]
         if op == "random":
@@ -479,7 +498,8 @@ class Machine:
         if op == "atan2":
             return math.degrees(math.atan2(*map(count, a)))
         if op == "pairs":
-            pairs = zip(*(self.lists.get(name, []) for name in a))
+            keys, items = (self.lists.get(name, []) for name in a[:2])
+            pairs = zip(parted(keys, a[2]), items)
             return ("{" + ", ".join(f"{piece(key)}: {piece(x)}" for key, x in pairs) + "}")[:TEXT_LIMIT]
         if op == "dot":
             x, y = (flat(self.lists.get(name, [])) for name in a)
