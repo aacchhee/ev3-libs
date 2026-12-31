@@ -316,7 +316,7 @@ than one step.
 `python -m tests.test_sets` those with sets, text and `None`, both in the simulator and in the compiled file.
 The compiled file runs in a test machine with 32-bit numbers.
 
-One lesson has run on a real EV3, on 31 December 2026. Each time is the average of 100 rounds
+Two lessons have run on a real EV3, on 31 December 2026. In the first, each time is the average of 100 rounds
 of a loop. The first answer of `solve` and `math.atan2(1, -1)` were right on the screen.
 
 | Step | Time |
@@ -325,7 +325,9 @@ of a loop. The first answer of `solve` and `math.atan2(1, -1)` were right on the
 | `x = np.linalg.solve(M, b)`, 3 × 3 | 4.8 ms |
 | `d[key] += 1`, the last of 50 keys | 2.5 ms |
 
-Sets, pairs, `deque`, sorting with `key=` and numbers from text have not run on a real EV3 yet.
+The second gave the same answers as the simulator. It used the common part of two sets, a
+search through a graph with a `deque` and a dictionary of lists, a pair as a key, `int("12")`, `math.gcd`,
+`pow(a, b, n)` and `sorted` with `key=`. The other parts have only run in the test machine.
 
 ## Moves with their own stop condition
 
