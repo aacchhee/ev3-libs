@@ -200,6 +200,61 @@ For `in range(...)`, use whole number limits. A fraction such as 1.5 is
 never a member. The reader asks for simpler inputs when it cannot establish
 the limits or preserve evaluation order.
 
+## Tables, dictionaries and arrays
+
+Python finds out while running what a name holds. The EV3 has to know it
+beforehand, so [tables.py](ev3libs/tables.py) looks at the whole lesson first and
+gives each name one shape. A name with two shapes is refused.
+
+| Shape | Example | On the EV3 |
+| --- | --- | --- |
+| Table | `[[1, 2], [3, 4]]` | One list with the rows one after the other, and the number of columns |
+| Dictionary | `{"red": 1}` | Two lists, one for the keys and one for the values |
+| Vector | `np.array([1, 2])` | A list that calculates |
+| Matrix | `np.eye(3)` | A table that calculates |
+
+**Tables** can use `m[i][j]`, `m[i]`, `len`, `append`, `extend`, `pop`, `clear`,
+`del m[i]`, `+=`, comprehensions, `for row in m` and `for x, y in m`, also inside
+`enumerate` and `zip`. All rows have the same length and none is empty.
+
+**Dictionaries** can use `d[key]`, `d[key] = value`, `d[key] += 1`, `in`, `len`, `del`,
+`get` with two inputs, `pop`, `keys`, `values`, `items`, `update` with `{…}`, `copy`,
+`clear` and comprehensions. The keys are all numbers or all text, and so are the
+values. A search looks at one key after the other, so a dictionary with
+hundreds of keys is slow.
+
+**numpy** has `array`, `asarray`, `zeros`, `ones`, `full`, `eye`, `identity`,
+`transpose`, `dot`, `matmul`, `linalg.solve`, `linalg.inv`, `linalg.norm`, `sum`, `mean`, `min`
+and `max`. Arrays can use `+ - * / **`, `@`, `.T`, `.shape`, `.size`, `.copy()`, `M[i, j]` and
+`M[i]`. An array and a number can be mixed. Slices such as `M[:, 0]`, broadcasting between
+different sizes, a function such as `np.sqrt` for a whole array, random numbers and
+eigenvalues are refused with a reason.
+
+Every value is a DATAF with about seven digits, also in `np.array([1, 2])`, where
+numpy would keep whole numbers. A list, a table or an array has at most 1000
+values, and a lesson at most 200 lists. `solve` and `inv` use elimination and take the
+largest number left in each column. They stop the lesson with an arithmetic
+error if no number other than 0 is left. As the EV3 rounds, a matrix that is singular
+on paper can also give very large numbers instead.
+
+**Shared rows.** In Python `row = m[0]` is the row itself, and a change to one shows in
+the other. On the EV3 it is a copy. The reader looks for changes that could show
+the difference. If it finds one, it refuses the line and asks for `list(m[0])`. The same
+goes for `m.append(row)`, `for row in m`, `[[0] * 3] * 4`, `B = A` and a function that gives
+back its own input. It does not try to follow the lesson exactly, so it can also refuse
+a line that would have been fine.
+
+An input that a function gives a new value, as in `x = F @ x`, becomes a name of the
+function's own from there on. The list of the caller stays as it is, as in Python.
+
+Do not change the same table, dictionary or array in two stacks at the same time. Each
+step finishes before another stack can use that list, but `d[key] = value` is more
+than one step.
+
+`python -m tests.test_tables` compares random lessons with Python and numpy, in the
+simulator and in the compiled file. The compiled file runs in a test machine
+with 32-bit numbers. Nothing of this has been tried or timed on a real EV3 yet.
+
 ## Moves with their own stop condition
 
 Brick Studio lessons have two moves that hold the condition that ends them.

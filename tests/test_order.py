@@ -73,10 +73,15 @@ class Screen:
     """Enough of the robot to run a lesson as Python."""
 
     def __init__(self):
-        self.lines, self.space = [], {}
+        self.lines, self.space, self.ticks = [], {}, 0
 
     def write(self, value, line=1):
-        self.lines.append(text(value))
+        self.lines.append(text(value.item() if hasattr(value, "item") else value))
+
+    def tick(self):
+        self.ticks += 1
+        if self.ticks > 100:
+            raise RuntimeError("this never ends")
 
     def insert(self, value, i, name):
         self.space[name].insert(i - 1, value)

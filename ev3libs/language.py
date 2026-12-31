@@ -18,7 +18,13 @@ OPS = {"plus": "+", "minus": "-", "multiply": "*", "divide": "/", "mod": "%",
 WORDS = {"print": "print({0})", "break": "break", "continue": "continue", "leave": "return",
          "return": "return {0}", "power": "({0} ** {1})", "least": "min({0}, {1})", "most": "max({0}, {1})",
          "trunc": "int({0})", "choose": "({1} if {0} else {2})", "copies": "({0} * {1})", "total": "sum({1})", "lowest": "min({1})",
-         "highest": "max({1})"}
+         "highest": "max({1})", "atan2": "math.degrees(math.atan2({0}, {1}))", "columns": "len({2}[{0} - 1])",
+         "cell": "{3}[{0} - 1][{1} - 1]", "put": "{4}[{0} - 1][{1} - 1] = {3}", "row": "{4} = list({3}[{0} - 1])",
+         "set_row": "{3}[{0} - 1] = list({4})", "add_row": "{3}.append(list({2}))", "delete_row": "{2}.pop({0} - 1)",
+         "pairs": "dict(zip({2}, {3}))", "copy_array": "{3} = {2}.copy()", "matmul": "{5} = {3} @ {4}",
+         "dot": "({2} @ {3})", "transpose": "{3} = {2}.T", "full": "{4} = np.full(({1}, {2}), {0})",
+         "identity": "{2} = np.eye({0})", "solve": "{7} = np.linalg.solve({4}, {5})"}
+SYMBOLS = {"plus": "+", "minus": "-", "multiply": "*", "divide": "/", "power": "**"}
 
 
 def identifier(text):
@@ -128,6 +134,13 @@ def render(b):
         return b["args"][0]
     if op in ("set", "change"):
         return b["args"][0] + (" = " if op == "set" else " += ") + a[1]
+    if op == "combine":
+        operation, first, second, to = b["args"]
+        return f"{to} = {first} {SYMBOLS[operation]} {second}"
+    if op == "spread":
+        operation, name, _, to = b["args"]
+        return f"{to} = {a[2]} {'-' if operation == 'from' else '/'} {name}" if operation in ("from", "into") else (
+            f"{to} = {name} {SYMBOLS[operation]} {a[2]}")
     if op in WORDS:
         return WORDS[op].format(*a, *(v for v in b["args"] if isinstance(v, str)))
     if op == "apply":
