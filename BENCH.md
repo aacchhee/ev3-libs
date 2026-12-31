@@ -108,10 +108,10 @@ All programs were sent from the website. No motors ran.
 
 | Tried | Result |
 |---|---|
-| Reflected light, input 3 | 20 on black, 50 on white |
-| Distance to a wall | Reasonable up to about 200 cm, then 255. Jumps between values without a proper wall |
-| Distance with nothing in front | 255 |
-| Two ultrasonic sensors at once, inputs 1 and 4 | Steady and correct side by side at one wall 50 cm away, at 90° and back to back |
+| Reflected light, NXT light sensor on input 3 | 20 on black, 50 on white |
+| Distance to a wall, NXT ultrasonic sensor | Reasonable up to about 200 cm, then 255. Jumps between values without a proper wall |
+| The same with nothing in front | 255 |
+| Two NXT ultrasonic sensors at once, inputs 1 and 4 | Steady and correct side by side at one wall 50 cm away, at 90° and back to back |
 | Three NXT temperature sensors, inputs 1 to 3 | The same temperature on all three, rising when held in a hand |
 | Recording the three temperatures | CSV downloaded, the column of the sensor held in a hand rises |
 | Speed of arrays and dictionaries | 4 × 4 product 7 ms, `solve` with three unknowns 4.8 ms, a change in a dictionary with 50 keys 2.5 ms. `solve` gave 1 and `atan2` 135°, both correct |
@@ -122,8 +122,8 @@ about them is in [the design](DESIGN.md#tables-dictionaries-and-arrays).
 
 Still untested:
 
-- Whether the light and ultrasonic readings came from NXT or EV3 sensors was
-  not written down. The other kind may still need a try
+- The EV3 color and ultrasonic sensors next to the NXT ones, to compare the
+  numbers
 - Three ultrasonic sensors in a closed box
 - Temperature against a thermometer
 - The exact times in a recording, a long recording, and most other
