@@ -23,8 +23,12 @@ COPIES = MOVES | {ev.opMove8_32: "bi", ev.opMove32_8: "ib", ev.opMove8_F: "bf", 
                   ev.opMove16_8: "hb", ev.opMove16_32: "hi", ev.opMove32_16: "ih"}
 
 
-def execute(image, *, motor=True, shown=None):
-    """Return the files, the result code and the motor readings. Texts on the screen go to the list shown."""
+def execute(image, *, motor=True, sensors=None, shown=None):
+    """Return the files, the result code and the motor readings.
+
+    Sensors are a type and a raw reading, by time in milliseconds, for each port from 1.
+    Texts on the screen go to the list shown.
+    """
     _, _, _, count, shared = IMAGE.unpack_from(image)
     headers = [THREAD.unpack_from(image, IMAGE.size + i * THREAD.size) for i in range(count)]
     memory = bytearray(shared)
@@ -166,8 +170,16 @@ def execute(image, *, motor=True, shown=None):
                         data += [None] * (index + 1 - len(data))
                         data[index] = read(kind)
                 elif op == ev.opInput_Device:
-                    read("b"), read("b"), read("b")
-                    write("b", 7 if motor else 126)
+                    read("b"), read("b")
+                    port = read("b")
+                    write("b", sensors[port + 1][0] if port < 4 else 7 if motor else 126)
+                    write("b", 0)
+                elif op == ev.opInput_ReadExt:
+                    _, port, _, _, _, count = (read("b") for _ in range(6))
+                    for _ in range(count):
+                        write("i", sensors[port + 1][1](now))
+                elif op == ev.opInput_Test:
+                    read("b"), read("b")
                     write("b", 0)
                 elif op == ev.opOutput_Get_Count:
                     read("b"), read("b")

@@ -21,14 +21,16 @@ class PhysicalPorts(TestCase):
         self.assertEqual(required.mismatch({"2":29})["port"], "2")
 
     def test_named_inputs_are_not_four_devices(self):
-        for command, kind in [("wait_distance(port, '<', 15, 'cm')", 30),
-                              ("write(robot.reflection(port), 1)", 29),
-                              ("reset_angle(port)", 32), ("calibrate(port, 'minimum')", 29)]:
+        for command, kinds in [("wait_distance(port, '<', 15, 'cm')", (30, 5)),
+                              ("write(robot.reflection(port), 1)", (29, 2)),
+                              ("reset_angle(port)", (32,)), ("calibrate(port, 'minimum')", (29, 2)),
+                              ("write(robot.temperature(port), 1)", (6,)), ("write(robot.color(port), 1)", (29,))]:
             for port in range(1, 5):
                 robot = Lesson.from_python(f"port = {port}\nrobot.{command}").robot()
                 _, required = robot.compile_with_ports()
-                self.assertEqual(required.devices, {str(port): (kind,)})
-                self.assertIsNone(required.mismatch({str(port): kind}))
+                self.assertEqual(required.devices, {str(port): kinds})
+                for kind in kinds:
+                    self.assertIsNone(required.mismatch({str(port): kind}))
                 self.assertEqual(required.mismatch({str(port): 126})["port"], str(port))
 
     def test_dynamic_choice_retains_on_brick_checks_and_other_fixed_sensors(self):

@@ -12,7 +12,7 @@ from ev3libs.native import NativeLesson
 from rbf import IMAGE, THREAD
 
 TOUCH, COLOR, INFRARED, LARGE_MOTOR = 16, 29, 33, 7
-MOVES = {ev.opMove8_8: "bb", ev.opMove16_16: "hh", ev.opMove32_32: "ii", ev.opMove32_F: "if", ev.opMoveF_32: "fi", ev.opMoveF_F: "ff"}
+MOVES = {ev.opMove8_8: "bb", ev.opMove8_32: "bi", ev.opMove16_16: "hh", ev.opMove32_32: "ii", ev.opMove32_F: "if", ev.opMoveF_32: "fi", ev.opMoveF_F: "ff"}
 SUMS = {op: (kind, f) for names, kind in (("8", "b"), ("32", "i"), ("F", "f"))
         for name, f in (("Add", operator.add), ("Sub", operator.sub), ("Mul", operator.mul), ("Div", operator.truediv))
         if (op := getattr(ev, f"op{name}{names}", None))}
@@ -22,11 +22,13 @@ JUMPS = {op: (kind, f) for names, kind in (("8", "b"), ("32", "i"), ("F", "f"))
          if (op := getattr(ev, f"opJr_{name}{names}", None))}
 
 
-def run(source, touch=lambda ms: 0, light=lambda ms: 0, limit=5000, remote=None, settle=0):
+def run(source, touch=lambda ms: 0, light=lambda ms: 0, limit=5000, remote=None, settle=0, sensors=None):
     """Follow the lesson's own thread in the compiled file. Return its motor commands and when they came.
 
     A remote gives the codes of its four channels, on port 4. With settle, the sensor starts
-    in another mode and has no data for that many milliseconds after the change."""
+    in another mode and has no data for that many milliseconds after the change.
+    Other sensors are a type and a raw or percent reading for each port from 1."""
+    sensors, modes = sensors or {}, {}
     image = NativeLesson(Lesson.from_python(source).program).compile()
     start, _, _, size = THREAD.unpack_from(image, IMAGE.size + THREAD.size)
     space = {0: bytearray(size + 4), 0x20: bytearray(IMAGE.unpack_from(image)[4] + 4)}
@@ -98,21 +100,21 @@ def run(source, touch=lambda ms: 0, light=lambda ms: 0, limit=5000, remote=None,
                 raise AssertionError("only the device type is needed")
             read("b")
             port = read("b")
-            write("b", LARGE_MOTOR if port >= 16 else TOUCH if port == 0 else INFRARED if port == 3 else COLOR)
-            write("b", mode if port == 3 else 0)
+            write("b", sensors[port + 1][0] if port + 1 in sensors else LARGE_MOTOR if port >= 16 else TOUCH if port == 0 else INFRARED if port == 3 else COLOR)
+            write("b", modes.get(port, 0) if port + 1 in sensors else mode if port == 3 else 0)
         elif op == ev.opInput_Read:
-            for _ in range(4):
-                read("b")
-            write("b", 100 * touch(now))
+            _, port, _, modes[port] = (read("b") for _ in range(4))
+            write("b", sensors[port + 1][1](now) if port + 1 in sensors else 100 * touch(now) if port == 0 else light(now))
         elif op == ev.opInput_ReadExt:
             _, port, _, wanted, _, count = (read("b") for _ in range(6))
+            modes[port] = wanted
             if port == 3 and mode != wanted:
                 mode, ready = wanted, now + settle
-            for value in ([light(now)] * count if port != 3 else remote(now) if now >= ready else [-2 ** 31] * count):
+            for value in ([sensors[port + 1][1](now)] if port + 1 in sensors else [light(now)] * count if port != 3 else remote(now) if now >= ready else [-2 ** 31] * count):
                 write("i", value)
         elif op == ev.opInput_Test:
             read("b")
-            write("b", read("b") == 3 and now < ready)
+            write("b", read("b") == 3 and 4 not in sensors and now < ready)
         elif op == ev.opTimer_Wait:
             now += read("i")
             write("i", now)

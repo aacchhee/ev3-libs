@@ -52,7 +52,12 @@ Reaching the selected recording limit stops the lesson too.
 Select at most one mode per socket. Recording a sensor in a different
 mode from the lesson is refused. Input modes are reflection, ambient,
 color, rgb (three raw columns), touch (0 or 1), distance (mm), angle
-(gyro degrees), gyro_rate (degrees/s) and proximity (relative IR).
+(gyro degrees), gyro_rate (degrees/s), proximity (relative IR) and temperature.
+The NXT temperature sensor gives degrees Celsius with two decimals, such as
+21.06. All other sensor columns hold whole numbers. NXT and EV3 sensors share
+reflection, ambient, touch and distance. An NXT distance changes in steps of
+10 mm and is new about every 0.3 s, a temperature too, so a shorter period
+repeats values.
 A 2550 mm echo can mean no target. Outputs support degrees, speed or
 both. Counts are the physical encoder readings before software zero offsets.
 Speed is the firmware's reported percentage. Neither measures ground speed,

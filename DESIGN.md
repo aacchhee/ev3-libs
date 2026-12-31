@@ -31,7 +31,7 @@ robot.save("Start.rbf")
 | `TwoWheelVehicle.drive_straight(distance, speed=25)` | Signed metres, positive speed 1–100. Requires `wheel_diameter` in metres. |
 | `TwoWheelVehicle.drive_turn(angle, radius=0, speed=25)` | Signed heading in degrees, positive left. Radius in metres at the axle midpoint. Requires `wheel_diameter` and `track_width`. |
 | `wait_for_touch(port=1, timeout=5)` | Require release below 50%, then press at or above 50%. |
-| `wait_for_reflection(port=3, below=35, timeout=5)` | First settled EV3 color reading strictly below the required `below` threshold (1–100%). |
+| `wait_for_reflection(port=3, below=35, timeout=5)` | First settled EV3 color or NXT light reading strictly below the required `below` threshold (1–100%). |
 | `steps()` | Preview numbered steps, including both arms and block ends, with an unnumbered summary for motion. |
 | `compile()`, `save(path)` | Return RBF bytes or write them locally. Neither requires hardware. |
 | `run_live(brick, allow_motion=False)` | Verify, launch once and monitor using an open `ev3_dc.FileSystem`. Any drive requires `allow_motion=True`. |
@@ -106,10 +106,11 @@ Rejected syntax and invalid arguments include the source line where available.
 
 - `pressed(port=1)` tests the current EV3 or NXT touch level at 50% or
   higher. `wait_for_touch` still requires release followed by a press.
-- `reflection(port=3)` compares EV3 reflected light against an integer
-  0–100. Conditions compose with Python's precedence and short-circuit
-  order for `not`, `and` and `or`. Each evaluated occurrence reads again.
-  Readings from different ports need not be simultaneous.
+- `reflection(port=3)` compares the reflected light of an EV3 color or NXT
+  light sensor against an integer 0–100. Conditions compose with Python's
+  precedence and short-circuit order for `not`, `and` and `or`. Each
+  evaluated occurrence reads again. Readings from different ports need not
+  be simultaneous.
 - Evaluate the first valid sample immediately. Retry a busy, switched or
   invalid reading at 100 ms intervals, up to ten attempts per operand.
   Missing devices and exhausted attempts take the existing fault paths,
@@ -557,9 +558,14 @@ mode 0, with type 0 in the read to preserve the detected type. Ignore the
 sample on a mode change, while the port reports busy, or outside 0–100%.
 The firmware [type table](https://github.com/mindboards/ev3sources/blob/78ebaf5b6f8fe31cc17aa5dce0f8e4916a4fc072/lms2012/lms2012/Linux_AM1808/sys/settings/typedata.rcf)
 shows NXT touch (1) and EV3 touch (16) have opposite raw polarities.
-Percentage mode normalizes them. The EV3 color sensor (29) uses reflected
-light. Brief changes between samples can be missed. These are experimental
-paths for peripherals plugged into an EV3.
+Percentage mode normalizes them, and it turns the voltage of the NXT light
+sensor (2) into the same 0–100% as the EV3 color sensor (29). `Sensor.factors`
+brings the centimeters of the NXT ultrasonic sensor (5) to the millimeters of
+the EV3 one (30), after the range check, because the firmware’s missing value
+times ten overflows to zero. The temperature sensor (6) sends sixteen bits
+with 256 steps to a degree. See [SENSORS.md](SENSORS.md#nxt-sensors).
+Brief changes between samples can be missed. These are experimental paths
+for peripherals plugged into an EV3.
 
 ## Read-only inspector
 
@@ -606,7 +612,4 @@ Follow-up checks outside this raised-wheel session include the following.
    EV3 reflected light with bright and dark surfaces and a mode switch.
 
 The available Education 45544-1 and Home 31313-1 sets and extra NXT sensors
-also provide future test cases. NXT light 55969, ultrasonic 53792, both
-bb0802 temperature probes, EV3 ultrasonic, gyro and infrared remain outside
-this API. Check the two temperature probes together and swap ports when
-adding support.
+also provide future test cases, see [the NXT list](BENCH.md#nxt-sensors).

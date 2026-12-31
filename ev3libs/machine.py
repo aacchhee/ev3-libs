@@ -26,8 +26,9 @@ TESTS = {"when_color": "color_is", "when_touch": "pressed", "when_distance": "di
          "wait_touch": "pressed", "wait_distance": "distance_is", "wait_angle": "angle_is",
          "wait_button": "button_is"}
 SENSORS = {"pressed", "color", "color_is", "reflection", "light_is", "ambient", "ambient_is",
-           "distance", "distance_is", "angle", "angle_is", "gyro_rate", "proximity", "remote", "remote_is",
+           "distance", "distance_is", "angle", "angle_is", "gyro_rate", "temperature", "proximity", "remote", "remote_is",
            "beacon_heading", "beacon_distance"}
+ROOM = 20                                # degrees Celsius where nobody sets a temperature
 PRINT_WIDTH, PRINT_LINES = 22, 12        # the normal font on a screen of 178 x 128 dots
 SOUNDS = {"chime": (660, .35), "click": (900, .06), "alert": (330, .45), "pop": (520, .12)}
 
@@ -169,7 +170,7 @@ class Simulator:
             return round(self.position[port])
         if kind == "speed":
             return self.running.get(port, (0,))[0]
-        missing = -1 if kind.startswith("beacon_distance") else 0
+        missing = -1 if kind.startswith("beacon_distance") else ROOM if kind == "temperature" else 0
         value = self.inputs.get(kind + str(port), missing)
         if isinstance(value, list):
             value = next((v for t, v in reversed(value) if t <= self.now), missing)

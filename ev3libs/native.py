@@ -20,7 +20,7 @@ import ev3_dc as ev
 from outcomes import FAULT_MS, MAGIC, SUCCESS_MS, Result
 from panel import COLORS as LIGHTS
 from rbf import IMAGE, THREAD, VERSION, Program
-from sensors import PortRequirements, BEACON, GROUPS, SOURCES, TOUCH
+from sensors import PortRequirements, BEACON, GROUPS, SOURCES, TEMPERATURE, TEMPERATURE_STEPS, TOUCH
 
 from .arrays import Arrays, real
 from .reader import LIST_LIMIT
@@ -62,7 +62,7 @@ SENSORS = {"touch": SOURCES["pressed"][0], "reflection": SOURCES["reflection"][0
            "distance": SOURCES["distance_mm"][0], "angle": SOURCES["angle"][0],
            "gyro_rate": SOURCES["gyro_rate"][0], "proximity": SOURCES["proximity"][0],
            "remote": GROUPS["remote_channels"][0], "rgb": GROUPS["rgb"][0],
-           "beacon_heading": BEACONS, "beacon_distance": BEACONS}
+           "temperature": TEMPERATURE, "beacon_heading": BEACONS, "beacon_distance": BEACONS}
 # A gyro forgets its angle when it changes mode. Mode 3 reports angle and rate.
 GYRO_BOTH = replace(SENSORS["angle"], mode=3, raw_count=2)
 NO_BEACON = -2147483648
@@ -1061,6 +1061,8 @@ class Compiler(Arrays):
         else:
             raw = raw[0]
         t.emit(ev.opMove32_F, raw, out)
+        if what == "temperature":
+            t.emit(ev.opDivF, out, real(TEMPERATURE_STEPS), out)
         if what == "angle" and "reset_angle" in self.ops:
             t.emit(ev.opSubF, out, self.origins[port], out)
         elif what == "reflection" and "calibrate" in self.ops:
@@ -1109,8 +1111,8 @@ class Compiler(Arrays):
                 self.jump(ev.opJr_Eq8, found, device, kind)
             self.jump(ev.opJr_Neq8, self.fault(sensor.missing, port + 1), device, sensor.type_ids[-1])
             t.label(found)
-            if sensor == TOUCH:
-                level, pressed = t.take(1), self.label()
+            if not sensor.raw_count:
+                level = t.take(1)
                 t.emit(ev.opInput_Read, 0, port, 0, mode, level)
             else:
                 t.emit(ev.opInput_ReadExt, 0, port, 0, mode, ev.DATA_RAW, count, *values)
@@ -1118,12 +1120,15 @@ class Compiler(Arrays):
             t.emit(ev.opInput_Test, 0, port, busy)
             self.jump(ev.opJr_True, again, busy)
             if sensor == TOUCH:
+                pressed = self.label()
                 self.jump(ev.opJr_Lt8, again, level, 0)
                 t.emit(ev.opMove32_32, 1, values[0])
                 self.jump(ev.opJr_Gteq8, pressed, level, 50)
                 t.emit(ev.opMove32_32, 0, values[0])
                 t.label(pressed)
             else:
+                if not sensor.raw_count:
+                    t.emit(ev.opMove8_32, level, values[0])
                 if sensor == BEACONS:
                     # A channel without a beacon has no distance. The others still count.
                     for heading, distance in zip(values[::2], values[1::2]):
@@ -1135,6 +1140,12 @@ class Compiler(Arrays):
                 for value in values:
                     self.jump(ev.opJr_Lt32, again, value, sensor.minimum)
                     self.jump(ev.opJr_Gt32, again, value, sensor.maximum)
+                for kind, factor in sensor.factors:
+                    same = self.label()
+                    self.jump(ev.opJr_Neq8, same, device, kind)
+                    for value in values:
+                        t.emit(ev.opMul32, value, factor, value)
+                    t.label(same)
             self.goto(ready)
             t.label(again)
             t.emit(ev.opSub8, tries, 1, tries)

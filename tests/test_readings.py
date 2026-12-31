@@ -35,7 +35,7 @@ class Logger(unittest.TestCase):
         image = readings().compile()
         # Independently assembled from tests/reference/Readings.lms.
         self.assertEqual(sha256(image).hexdigest(),
-                         "835c6ffd416deb3a2f56d1a86833f5fe70dfa046874eab918e04d913e95d9bbb")
+                         "b9ded6de21bb6091b1c618b9b6bb285d6b5630122e95ae30b6cff0ac4e583957")
         files = {}
         events = trace(image, inputs={3: (29, [99, 99, -128, *range(20)])},
                        modes=[2, 0], settling=[1], files=files)

@@ -285,7 +285,7 @@ class Robot(PanelCommands):
         raise TypeError("use rgb() inside @brick_lesson")
 
     def distance_mm(self, port: int = 4) -> int:
-        """EV3 ultrasonic distance in mm. Treat 2550 as no echo."""
+        """EV3 or NXT ultrasonic distance in mm. Treat 2550 as no echo."""
         raise TypeError("use distance_mm() inside @brick_lesson")
 
     def angle(self, port: int = 2) -> int:
@@ -383,7 +383,7 @@ class Robot(PanelCommands):
 
     @command
     def wait_for_reflection(self, port: int = 3, *, below: int, timeout: float = 5) -> None:
-        """Wait for the EV3 color sensor's reflected light to drop below a percentage."""
+        """Wait for the reflected light of a color or NXT light sensor to drop below a percentage."""
         if type(below) is not int or not REFLECTION.minimum < below <= REFLECTION.maximum:
             raise ValueError("use an integer threshold from 1 to 100 percent")
         self._wait_for(REFLECTION, port, timeout, below)
@@ -1068,6 +1068,8 @@ class _Lesson:
             p.jump(ev.opJr_Eq8, sample, self.device, kind)
         p.jump(ev.opJr_Neq8, self.fault(sensor.missing, port + 1), self.device, sensor.type_ids[-1])
         p.label(sample)
+        # The answer of INPUT_TEST must not overwrite a type that is needed below.
+        busy = p.local() if sensor.factors else self.device
         # Request the mode without changing type. Discard a mode switch, busy
         # status or invalid reading. All of them consume one poll of the budget.
         if sensor.raw_count:
@@ -1076,8 +1078,8 @@ class _Lesson:
         else:
             p.emit(ev.opInput_Read, 0, port, 0, sensor.mode, self.reading)
         p.jump(ev.opJr_Neq8, again, self.mode, sensor.mode)
-        p.emit(ev.opInput_Test, 0, port, self.device)
-        p.jump(ev.opJr_True, again, self.device)
+        p.emit(ev.opInput_Test, 0, port, busy)
+        p.jump(ev.opJr_True, again, busy)
         if sensor == BEACON:
             heading, distance = readings
             valid = sample + "_seen"
@@ -1096,6 +1098,12 @@ class _Lesson:
             for value in readings:
                 p.jump(ev.opJr_Lt32, again, value, sensor.minimum)
                 p.jump(ev.opJr_Gt32, again, value, sensor.maximum)
+            for kind, factor in sensor.factors:
+                same = f"{sample}_type_{kind}"
+                p.jump(ev.opJr_Neq8, same, self.device, kind)
+                for value in readings:
+                    p.emit(ev.opMul32, value, factor, value)
+                p.label(same)
             return readings
         p.jump(ev.opJr_Lt8, again, self.reading, sensor.minimum)
         p.jump(ev.opJr_Gt8, again, self.reading, sensor.maximum)
