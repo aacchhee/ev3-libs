@@ -211,6 +211,9 @@ gives each name one shape. A name with two shapes is refused.
 | --- | --- | --- |
 | Table | `[[1, 2], [3, 4]]` | One list with the rows one after the other, and the number of columns |
 | Dictionary | `{"red": 1}` | Two lists, one for the keys and one for the values |
+| Dictionary of lists | `{"a": [1, 2], "b": []}` | Three lists: the keys, where the list of each key begins, and all values one after the other |
+| Set | `{1, 2, 3}` | One list without repeats |
+| Queue | `deque([1, 2])` | A list |
 | Vector | `np.array([1, 2])` | A list that calculates |
 | Matrix | `np.eye(3)` | A table that calculates |
 
@@ -219,10 +222,37 @@ gives each name one shape. A name with two shapes is refused.
 `enumerate` and `zip`. All rows have the same length and none is empty.
 
 **Dictionaries** can use `d[key]`, `d[key] = value`, `d[key] += 1`, `in`, `len`, `del`,
-`get` with two inputs, `pop`, `keys`, `values`, `items`, `update` with `{…}`, `copy`,
+`get`, `pop`, `keys`, `values`, `items`, `update` with `{…}`, `copy`,
 `clear` and comprehensions. The keys are all numbers or all text, and so are the
 values. A search looks at one key after the other, so a dictionary with
-hundreds of keys is slow.
+hundreds of keys is slow. `get` without a second input gives `None` for a missing key.
+
+**Dictionaries of lists** can also use `g[key].append(v)` and the other list methods,
+`g[key][i]`, `len(g[key])`, `v in g[key]`, `for v in g[key]` and `for key, values in g.items()`.
+All lists of one dictionary share its 1000 places. A list that grows moves the
+values behind it, so long lists are slower. A dictionary holds either lists or
+single values. A list that is taken out is a copy, see "Shared rows" below.
+
+**Sets** can use `{1, 2}`, `set()`, `set(list)`, `add`, `remove`, `discard`, `pop`, `clear`, `update`,
+`copy`, `in`, `len`, `|`, `&`, `-`, `^`, `|=` and the like, `union`, `intersection`, `difference`,
+`symmetric_difference`, the comparisons `<= < >= > ==`, and comprehensions. A set holds numbers or text. It keeps the order in which
+the values came, where Python has no fixed order, so a lesson should not depend
+on it. A search looks at one value after the other.
+
+**Queues.** `deque` becomes a list. `append` with `pop` makes a stack, `append` with `popleft` a
+queue, and `appendleft` works too. `maxlen` and `rotate` do not exist here. It prints as a list.
+
+**Text** can use `s[1]`, `s[-1]`, slices without a step, `len`, `for c in s`, `list(s)` and `split`
+at spaces or at a fixed text. `"a" in s` and `int("12")` are refused.
+
+**None** can be stored, given back, printed and compared with `is`, `is not` and `==`. A number
+holds NaN for it, and a text holds the word `None`, so the text `"None"` counts as `None` too.
+Calculating with it stops the lesson.
+
+**Small functions.** `any`, `all`, `math.gcd`, `random.gauss`, and `min` and `max` with
+`key=` and a function, `len`, `d.get` or a `lambda` with one input. `sort` and `sorted` have no `key`.
+`pow(a, b, n)` is exact for `n` up to 16777216, and also takes `b = -1`. `& | ^ ~ << >>` work with 32-bit whole
+numbers. `assert` stops the lesson with fault 26 and, in the simulator, shows its text.
 
 **numpy** has `array`, `asarray`, `zeros`, `ones`, `full`, `eye`, `identity`,
 `transpose`, `dot`, `matmul`, `linalg.solve`, `linalg.inv`, `linalg.norm`, `sum`, `mean`, `min`
@@ -252,8 +282,8 @@ Do not change the same table, dictionary or array in two stacks at the same time
 step finishes before another stack can use that list, but `d[key] = value` is more
 than one step.
 
-`python -m tests.test_tables` compares random lessons with Python and numpy, in the
-simulator and in the compiled file. The compiled file runs in a test machine
+`python -m tests.test_tables` compares random lessons with Python and numpy, and
+`python -m tests.test_sets` those with sets, text and `None`, both in the simulator and in the compiled file. The compiled file runs in a test machine
 with 32-bit numbers. Nothing of this has been tried or timed on a real EV3 yet.
 
 ## Moves with their own stop condition

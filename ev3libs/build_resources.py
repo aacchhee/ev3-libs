@@ -9,8 +9,8 @@ RUNTIME_MODULES = (
     "recording", "runner", "sensors", "transfer", "outcomes", "motion",
 )
 RUNTIME_PACKAGE = (
-    "__init__", "compiler", "language", "operations", "reader", "tables", "steps", "native",
-    "arrays", "machine", "loops", "wording", "transport", "capture",
+    "__init__", "compiler", "language", "operations", "reader", "rewrite", "tables", "sets", "steps", "native",
+    "arrays", "words", "machine", "loops", "wording", "transport", "capture",
 )
 DRIVER = "ev3_dc==0.9.10.2"
 
