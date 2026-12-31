@@ -64,7 +64,8 @@ A fault should give the same message on the brick and in live output.
 
 ### NXT sensors
 
-Not yet tried on a brick. Use sound and screen only, with no motors.
+The first readings are in the [log](#log-of-tests-on-a-real-ev3). The full
+list, with sound and screen only and no motors:
 
 1. Run `inspect_brick.py` with `--watch`. The light sensor 55969, ultrasonic
    53792 and temperature probe bb0802 should show up under their names.
@@ -95,3 +96,56 @@ Keep simulated outcomes separate from physical observations.
 | Commit / lesson digest | Firmware | Sensor and port | Live result | Menu result | Notes |
 | --- | --- | --- | --- | --- | --- |
 | | | | | | |
+
+## Log of tests on a real EV3
+
+Studio keeps the [earlier tests](https://github.com/aacchhee/brickstudio/blob/main/STUDIO.md#tested-on-a-real-ev3)
+from 26 and 28 December 2026.
+
+### 31 December 2026
+
+All programs were sent from the website. Motors ran only in the beacon tests.
+
+| Tried | Result |
+|---|---|
+| Reflected light, NXT light sensor on input 3 | 20 on black, 50 on white |
+| Distance to a wall, NXT ultrasonic sensor | Reasonable up to about 200 cm, then 255. Jumps between values without a proper wall |
+| The same with nothing in front | 255 |
+| Two NXT ultrasonic sensors at once, inputs 1 and 4 | Steady and correct side by side at one wall 50 cm away, at 90° and back to back |
+| Three NXT temperature sensors, inputs 1 to 3 | The same temperature on all three, rising when held in a hand |
+| Recording the three temperatures | CSV downloaded, the column of the sensor held in a hand rises |
+| Speed of arrays and dictionaries | 4 × 4 product 7 ms, `solve` with three unknowns 4.8 ms, a change in a dictionary with 50 keys 2.5 ms. `solve` gave 1 and `atan2` 135°, both correct |
+| Sets, `deque`, dictionary of lists, a pair as a key, `int("12")`, `gcd`, `pow` with three numbers, `sorted` with `key=` | 2, ABCD, 5, 19, −1 and 135, all correct |
+
+The times are averages of 100 rounds, read from a photo of the screen. More
+about them is in [the design](DESIGN.md#tables-dictionaries-and-arrays).
+
+Beacons, with the infrared sensor of SuGO on input 1, its wheels on B and C,
+and two remotes with the beacon on, channels 1 and 2:
+
+| Tried | Result |
+|---|---|
+| Both channels at the same time | Direction and distance of each beacon can be told apart |
+| Moving away | Distance grows to 100 at about 200 cm. Farther away it stays at direction 0 and distance 100 |
+| Behind a concrete wall | Distance −1 |
+| Turning on the spot past one beacon, stops of 40 motor degrees | Average direction −25, −22.6, −9, −2, 6.3, 22, 25. Steady, but not in degrees |
+| Left and right | Minus is left and plus is right, as documented |
+| Beacon behind the robot | Distance 100, and the direction jumps between −25 and 25 |
+| Swinging slowly past one beacon, six times | Straight ahead found again to about 1 motor degree, when both ways are averaged |
+| Angle between two beacons about 80° apart, from full turns | 276°, 277° and 283° the long way round, against 280° and 281° from a drawing of the directions on the screen. The second turn missed a beacon once and was corrected by hand |
+
+So use a direction only when the distance is from 0 to 99. A program that
+measures an angle should also check that the direction passes 0 steadily,
+because it jumps past 0 behind the robot. The angles were read from photos too.
+
+Still untested:
+
+- The EV3 color and ultrasonic sensors next to the NXT ones, to compare the
+  numbers
+- Three ultrasonic sensors in a closed box
+- Three or four beacons at once, and a position worked out from them
+- The buttons of the infrared remote with `remote_is`
+- Temperature against a thermometer
+- The exact times in a recording, a long recording, and most other
+  [recording modes](CAPTURE.md#bench-checks)
+- The other new parts of Python, which have only run in the test machine

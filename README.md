@@ -127,4 +127,4 @@ run-time checks because a cable can move after a successful scan.
 
 ## Live measurements
 
-[Record on the brick and retrieve CSV](CAPTURE.md) with a separate sampler, typed buffers and read-only Bluetooth retrieval. Hardware validation is pending.
+[Record on the brick and retrieve CSV](CAPTURE.md) with a separate sampler, typed buffers and read-only Bluetooth retrieval. Two recordings worked on a real EV3. Timing and most modes are not checked there yet.

@@ -2,8 +2,9 @@
 
 Recording is optional. Studio calls the same library for block and Python lessons.
 An ordinary lesson keeps its existing compilation path. Selecting a recording
-uses the multithreaded compiler and a dedicated sampler. This feature needs
-bench validation before classroom use.
+uses the multithreaded compiler and a dedicated sampler. Two recordings were
+made and downloaded on a real EV3 so far, see [Bench checks](#bench-checks).
+The other modes and the timing still need them before classroom use.
 
 ## A passive measurement
 
@@ -90,6 +91,15 @@ timestamps. Keep the matching files together. Existing Samples.bin logs
 still use the legacy reader and its original limits.
 
 ## Bench checks
+
+Done on a real EV3:
+
+- 31 December 2026: three NXT temperature sensors on inputs 1 to 3. The CSV
+  was downloaded, and the column of the sensor held in a hand rises.
+- 28 December 2026: the infrared sensor of BOBB3E, from the Android preview.
+  The CSV showed the changing reading.
+
+Neither checked the timestamps or compared the bytes. Everything below is open.
 
 First try a stationary sensor, then a moving target and a hand-turned wheel.
 Check raw timestamps against an independent clock and compare retrieved CSV
