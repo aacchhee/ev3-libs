@@ -64,7 +64,20 @@ A fault should give the same message on the brick and in live output.
 
 ### NXT sensors
 
-Not yet tried on a brick. Use sound and screen only, with no motors.
+First readings on a real EV3, with lessons from Studio, on 31 December 2026:
+
+| Sensor | Reading |
+|---|---|
+| Reflected light, input 3 | 20 on black, 50 on white |
+| Distance | Reasonable up to about 200 cm, then 255. Also 255 with nothing in front. Jumps between values without a proper wall |
+| Two ultrasonic sensors, inputs 1 and 4 | Steady and correct side by side at one wall 50 cm away, at 90° and back to back |
+| Three temperature probes, inputs 1 to 3 | The same temperature on all three, rising when held in a hand |
+
+The notes do not say whether the light and ultrasonic sensors were NXT or EV3
+ones. Still open are three ultrasonic sensors in a closed box, a comparison
+with a thermometer, a recording of the three probes and step 6.
+
+The full list, with sound and screen only and no motors:
 
 1. Run `inspect_brick.py` with `--watch`. The light sensor 55969, ultrasonic
    53792 and temperature probe bb0802 should show up under their names.

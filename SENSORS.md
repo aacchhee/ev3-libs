@@ -92,14 +92,16 @@ this page count in whole numbers and do not have it. A [recording](CAPTURE.md)
 stores a temperature with two decimals in a column such as `p1_temperature_C`.
 The simulator starts at 20 °C.
 
-Several NXT ultrasonic sensors send their sound without waiting for each other.
-In the same room one can hear the echo of another. Compare single readings
-with a ruler before a lesson relies on two or three at once.
+Several NXT ultrasonic sensors send their sound without waiting for each other,
+so one could hear the echo of another. Two at once gave steady, correct numbers
+on a real EV3. Three in a closed box are not tried yet.
 
 **Status**. The scales come from LEGO's
 [type table](https://github.com/mindboards/ev3sources/blob/78ebaf5b6f8fe31cc17aa5dce0f8e4916a4fc072/lms2012/lms2012/Linux_AM1808/sys/settings/typedata.rcf)
-and its I2C driver, which also set the 0.3 s. Tested with simulated readings, not yet with
-real sensors. The [bench check](BENCH.md#nxt-sensors) lists what to try.
+and its I2C driver, which also set the 0.3 s. On 31 December 2026 light, distance
+and temperature were read on a real EV3. A distance is good up to about 200 cm
+and needs a large flat wall. The [bench check](BENCH.md#nxt-sensors) has the
+readings and what is still open.
 
 ## 3. Proportional line following
 
