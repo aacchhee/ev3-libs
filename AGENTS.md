@@ -19,6 +19,10 @@ Run the normal and optimised test suites, including transport and simulator test
 
 Keep the library under GPL-3.0-or-later and preserve the ev3_dc attribution and upstream notice when packaging the runtime.
 
+## Briefs for long assignments
+
+Save the full text of a long assignment as `checkpoints/<task>/BRIEF.md` in the project's private GitHub repository. Start the work with a short prompt that names the repository and the brief. Read the brief in full first, keep `PROGRESS.md` beside it and resume from both. To change a running assignment, change the brief. Independent reviewers get a neutral brief of their own.
+
 ## Regular GitHub checkpoints
 
 Every worker must push a recoverable checkpoint for each substantial task. Start with the base revision and scope. Push the first useful changes immediately, then at each milestone and **at least every 10 minutes while unsaved work accumulates**, whichever comes first. Push before long builds, renders, reviews, waits or handoffs and as soon as costly results arrive. Skip empty commits. Never wait for a shutdown request.
