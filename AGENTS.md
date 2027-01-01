@@ -1,5 +1,7 @@
 # EV3 library development
 
+Generally choose efficient, pragmatic approaches over bombproof, overengineered ones.
+
 Keep physical wiring in named values at the start of a program. Pass it into behaviours through parameters or a checked configuration. Validate socket families, duplicate assignments and required roles. Exercise alternative layouts in tests.
 
 Keep compilation offline. Collect requirements where device checks are emitted for both compiler paths. A device snapshot must be read-only, with no change to sensor modes, files or motor state. Never infer a physical role from a device type. Preserve the brick's run-time checks even when a host has just checked the cables.
